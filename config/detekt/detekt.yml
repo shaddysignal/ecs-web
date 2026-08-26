@@ -1,0 +1,11 @@
+# Project overrides applied on top of detekt's default rule set
+# (buildUponDefaultConfig = true in the convention plugin — see ADR 0016).
+#
+# Keep this file small: every entry is a deliberate disagreement with the
+# defaults and should say why.
+
+style:
+  ReturnCount:
+    # Default is 2. Guard-clause early returns (empty filter, absent storage)
+    # are idiomatic Kotlin; three is still a readable function.
+    max: 3

@@ -1,0 +1,745 @@
+# Quiz bank
+
+Self-test questions, grouped by the ADR they come from. Answers are collapsed —
+try to answer out loud before expanding. Ask Claude to "quiz me" for an
+interactive round; results of past rounds are tracked at the bottom.
+
+## ADR 0001 — Build JVMs
+
+**Q1.** A Gradle build involves three kinds of JVM. Name them and say which one
+`jvmToolchain(21)` actually controls.
+
+<details><summary>Answer</summary>
+Launcher JVM (runs <code>gradlew</code>), daemon JVM (executes build logic,
+including <code>buildSrc</code> and plugins), and toolchain JVMs (compile/test
+the production code). <code>jvmToolchain</code> controls only the last one.
+</details>
+
+**Q2.** Why did the build fail on Java 11 even though the Foojay resolver plugin
+was installed and toolchains were set to 21?
+
+<details><summary>Answer</summary>
+The failure was in the <em>daemon</em>: the Kotlin Gradle plugin requires
+Java 21 to even load, and it runs inside the daemon before toolchain
+provisioning is relevant. Foojay only resolves toolchains (and, with daemon JVM
+criteria, the daemon JDK download URLs).
+</details>
+
+**Q3.** What does `gradle/gradle-daemon-jvm.properties` buy over documenting
+`JAVA_HOME` in the README?
+
+<details><summary>Answer</summary>
+The requirement is machine-checkable and versioned: any clone builds with plain
+<code>./gradlew build</code>; Gradle locates or downloads a matching JDK for the
+daemon. README instructions rely on every human and CI config remembering.
+</details>
+
+## ADR 0002 — Command buffers & encapsulation
+
+**Q4.** Why must systems not mutate the `World` directly while the pipeline runs?
+Give both the single-threaded and the concurrent reason.
+
+<details><summary>Answer</summary>
+Single-threaded: systems iterate entity collections; structural mutation during
+iteration invalidates the iteration (missed/duplicated entities,
+<code>ConcurrentModificationException</code>). Concurrent: isolated systems in
+the same phase would race on shared storage — unsynchronized writes.
+</details>
+
+**Q5.** What is the command-buffer pattern, and at what moment do buffered
+commands get applied in our design?
+
+<details><summary>Answer</summary>
+Systems record intents (spawn, despawn, attach, detach) into
+<code>EntityCommands</code> instead of mutating storage; the scheduler applies
+them at the phase boundary — the <code>coroutineScope</code> barrier where no
+system is running.
+</details>
+
+**Q6.** `World.entities()` returns a copy instead of the internal list. What
+guarantee does that preserve, and what does it cost?
+
+<details><summary>Answer</summary>
+No code outside <code>World</code> can mutate storage, so "mutations only at
+phase boundaries" is compiler-enforced, and systems iterate a stable snapshot.
+Cost: an O(n) copy per call — acceptable now, revisited with Phase 2 queries.
+</details>
+
+## ADR 0003 — Filtering belongs to the scheduler
+
+**Q7.** `EntityFilter.with` holds component *instances*. Why can't instance
+lists express what a filter needs to say?
+
+<details><summary>Answer</summary>
+A filter asks "does the entity have <em>a</em> component of type C" — a
+question about types. An instance list could only ever be compared by identity
+or equality against specific objects, which is meaningless for matching
+arbitrary entities. Phase 2 switches to component types
+(<code>KClass&lt;out Component&gt;</code>).
+</details>
+
+**Q8.** Why was `FilteredSystem` deleted rather than fixed?
+
+<details><summary>Answer</summary>
+Filtering can't be implemented until component storage exists, and a base class
+is the wrong layer anyway: the scheduler needs the filter declarations to feed
+systems matching entities <em>and</em> to reason about parallelism across
+systems — which no per-system base class can see. It was also dead code: the
+pipeline called <code>execute</code> directly.
+</details>
+
+**Q9.** In mature ECS frameworks, what second purpose do system queries/filters
+serve besides selecting entities?
+
+<details><summary>Answer</summary>
+They declare data access, letting the scheduler infer which systems conflict
+and safely run non-conflicting ones in parallel — replacing our hand-asserted
+<code>isolated</code> flag with provable non-interference.
+</details>
+
+## ADR 0004 — Ordering & structured concurrency
+
+**Q10.** The old code stored systems in a `PriorityQueue` and ran them with
+`forEach`. What actually happened, and why is this bug especially nasty?
+
+<details><summary>Answer</summary>
+Heap iteration visits elements in backing-array (heap) order, not priority
+order — only <code>poll()</code> is ordered. So priorities were honored only by
+coincidence: it often <em>looks</em> right for small queues, passes casual
+testing, and fails order-dependently in production (e.g. auth after business
+logic).
+</details>
+
+**Q11.** We replaced the heap with a list sorted at registration. When is a
+priority queue the right structure, and why isn't it here?
+
+<details><summary>Answer</summary>
+Heaps pay off for dynamic workloads — interleaved inserts and ordered removals.
+Our schedule is built once at startup and iterated per request; sort once,
+walk many times.
+</details>
+
+**Q12.** What three scheduling properties does wrapping each phase in
+`coroutineScope { }` give us simultaneously?
+
+<details><summary>Answer</summary>
+(1) A legal parent scope for <code>launch</code> — structured concurrency;
+(2) a phase barrier: the scope only returns when all isolated systems finish,
+so phases can't overlap and command buffers have a safe apply point;
+(3) failure propagation: one system throwing cancels its phase siblings and
+surfaces the error instead of leaking orphan coroutines.
+</details>
+
+**Q13.** What does `isolated = true` promise today, and who verifies it?
+
+<details><summary>Answer</summary>
+It promises the system has no data conflicts with any other system in its
+phase — and nobody verifies it; it's trust-based. The long-term plan is for the
+scheduler to infer it from declared component access (ADR 0003 direction).
+</details>
+
+## ADR 0005 — Layout & cleanup
+
+**Q14.** Why was the module name `root` a problem beyond aesthetics, and what
+does the new name fix?
+
+<details><summary>Answer</summary>
+It collided with Gradle's real concept of the <em>root project</em>, making
+build output and docs ambiguous, and it described the module's position in a
+template rather than its role. <code>core</code> states the role: framework
+core (HTTP transport + ECS machinery).
+</details>
+
+**Q15.** Kotlin doesn't require packages to match directories. Why adopt the
+convention anyway — and what concrete mess did ignoring it cause here?
+
+<details><summary>Answer</summary>
+One canonical location per package keeps tooling, reviewers, and grep honest.
+Ignoring it left <code>io.ecsweb.model</code> files in a bare
+<code>model/</code> directory outside the package tree, invisible to anyone
+navigating by package.
+</details>
+
+**Q16.** Deleting the template tests left the project with zero tests. Why is
+that judged *better* than keeping them?
+
+<details><summary>Answer</summary>
+The tests exercised template demo code (<code>Printer</code>), not the project.
+A green suite that tests nothing real manufactures false confidence — an
+honest zero at least tells the truth. Real tests are a scheduled Phase 4 item.
+</details>
+
+**Q17.** "The dependency list is documentation." What does that mean, and what
+did it imply when `Printer` was deleted?
+
+<details><summary>Answer</summary>
+A reader infers a module's nature from its dependencies; unused ones send
+false signals (a serialization plugin with no <code>@Serializable</code>
+classes). Deleting <code>Printer</code> removed the last usage of
+kotlinx-datetime and kotlinx-serialization, so both — plus the compiler
+plugin and the bundle — left the build. They return when JSON support lands.
+</details>
+
+## ADR 0006 — Netty dependencies
+
+**Q18.** What is `netty-all`, and name two costs of depending on it in a real
+service.
+
+<details><summary>Answer</summary>
+An aggregator pulling in every Netty codec, transport, and native binary.
+Costs: bloated runtime classpath/jar; the build file stops documenting which
+features are used (accidental coupling grows); larger CVE/audit surface.
+</details>
+
+**Q19.** Netty's epoll support is split into `transport-classes-epoll` and
+`transport-native-epoll` (with a classifier). What is each, and which Gradle
+configuration does each belong in?
+
+<details><summary>Answer</summary>
+<code>classes</code> = the JVM-side API (<code>EpollIoHandler</code> etc.) —
+compile-time, so <code>implementation</code>. <code>native</code> = the
+per-OS/arch JNI binary selected by classifier (e.g.
+<code>linux-x86_64</code>) — never referenced by code, only loaded at
+runtime, so <code>runtimeOnly</code>.
+</details>
+
+**Q20.** Why is compiling successfully not enough evidence after slimming a
+dependency list, and how was this change actually verified?
+
+<details><summary>Answer</summary>
+<code>runtimeOnly</code> artifacts don't participate in compilation — a
+missing one surfaces only at startup, or silently (e.g. epoll quietly falling
+back to NIO). Verification: boot the server on the new classpath and hit it
+over HTTP.
+</details>
+
+**Q21.** Version catalogs (TOML) can't express one thing this change needed.
+What, and what's the workaround?
+
+<details><summary>Answer</summary>
+Classifiers. The catalog declares the plain module; the build script attaches
+the classifier with <code>variantOf(libs.x) { classifier("linux-x86_64") }</code>.
+</details>
+
+## ADR 0007 — Generational entity ids
+
+**Q22.** What two problems do generational indices solve that a plain
+incrementing counter or a UUID each fail at?
+
+<details><summary>Answer</summary>
+Versus a plain counter with recycling: the generation prevents a stale handle
+from aliasing a new entity that reused the index (the ABA problem). Versus a
+UUID: recycling keeps the id space small and allocation nearly free — UUIDs
+pay SecureRandom on every allocation to solve global uniqueness, a problem
+process-local ids don't have.
+</details>
+
+**Q23.** Why was the old `Entity(id: UUID, version: Long)` internally
+contradictory?
+
+<details><summary>Answer</summary>
+Versions exist to make <em>recycled</em> ids safe — but UUIDs are never
+recycled. The two fields were copied from two different designs; together one
+of them is always dead weight.
+</details>
+
+**Q24.** What does `@JvmInline value class Entity(packed: Long)` buy, and where
+does the benefit quietly disappear?
+
+<details><summary>Answer</summary>
+At runtime an Entity is just a <code>long</code> — no allocation, no identity,
+value equality. It boxes wherever it's used as a generic type argument — e.g.
+as a <code>HashMap</code> key in our component storages.
+</details>
+
+## ADR 0008 — Storage layout
+
+**Q25.** Why is `Map<Entity, Map<KClass, Component>>` — the "intuitive" layout —
+exactly backwards for an ECS?
+
+<details><summary>Answer</summary>
+The dominant ECS operation is "all entities having component C". Entity-major
+storage answers that only by scanning every entity; type-major storage
+(<code>Map&lt;KClass, Map&lt;Entity, Component&gt;&gt;</code>) holds the answer
+directly per type.
+</details>
+
+**Q26.** Name the four classic ECS storage strategies and why a web server
+picks the simple one where a game engine wouldn't.
+
+<details><summary>Answer</summary>
+Entity-major maps, type-major maps, sparse sets, archetype tables. Games
+iterate millions of entities 60×/sec, so sparse sets/archetypes pay off; a
+server holds thousands of request entities touched a few times each —
+constant factors dominate, and type-major maps already give queries the right
+shape. Sparse sets remain a drop-in upgrade behind the same API.
+</details>
+
+**Q27.** What happens when you attach a component of a type the entity already
+has, and why is that the rule?
+
+<details><summary>Answer</summary>
+It replaces the old one — one component per type per entity, the standard ECS
+invariant. Storage is keyed by (type, entity), so multiplicity isn't even
+representable; "modify" is expressed as attach-replacement.
+</details>
+
+## ADR 0009 — Pure-data components
+
+**Q28.** Why do `onAttach`/`onDetach` hooks on components undermine both of the
+pipeline's core promises?
+
+<details><summary>Answer</summary>
+Scheduling: hook code runs during command application at phase boundaries —
+outside any declared phase/priority, invisible to isolation reasoning.
+Composability: components with behavior know about their surroundings, while
+ECS composability rests on components knowing nothing.
+</details>
+
+**Q29.** "React when a component appears/disappears" is a legitimate need. What
+is the ECS-shaped way to serve it?
+
+<details><summary>Answer</summary>
+World-level observers or lifecycle <em>event components</em> consumed by
+ordinary systems — the reaction stays inside the schedule instead of firing
+from storage internals.
+</details>
+
+## ADR 0010 — Queries
+
+**Q30.** Why did `optional` disappear from `EntityFilter`?
+
+<details><summary>Answer</summary>
+Optional components never affect which entities match — optionality belongs
+to <em>fetching</em>, not filtering. Nullable
+<code>world.get&lt;C&gt;(entity)</code> already is optional access; the field's
+correct value was always "ignored".
+</details>
+
+**Q31.** `World.query` picks the smallest `with` storage to iterate. What does
+that make query cost proportional to?
+
+<details><summary>Answer</summary>
+The number of entities having the <em>rarest</em> required component — not the
+total number of live entities.
+</details>
+
+## ADR 0011 — SystemContext, buffers, errors
+
+**Q32.** Why one command buffer per system execution instead of one shared
+buffer per phase?
+
+<details><summary>Answer</summary>
+Isolated systems record commands concurrently — separate buffers need no
+synchronization and no interleaving; applying them in registration order at
+the barrier keeps mutation order deterministic even though isolated systems
+finish in arbitrary order.
+</details>
+
+**Q33.** `commands.spawn()` returns an `Entity` immediately although the entity
+isn't live yet. How, and why is that useful?
+
+<details><summary>Answer</summary>
+The id is <em>reserved</em> from the (synchronized) allocator at record time;
+liveness and components arrive at apply time. The caller can reference the id
+in follow-up commands or store it inside other components within the same
+execution — Bevy's <code>Commands.spawn</code> design.
+</details>
+
+**Q34.** When a system throws mid-phase, what three things does the pipeline
+guarantee?
+
+<details><summary>Answer</summary>
+Concurrent siblings in the phase are cancelled; the phase's buffers are
+discarded unapplied (all-or-nothing per phase); the exception propagates to
+the caller — response mapping is the transport layer's concern, not the
+pipeline's.
+</details>
+
+**Q35.** Why did `System` stop being `sealed`, while `Command` inside
+`EntityCommands` stayed sealed?
+
+<details><summary>Answer</summary>
+Sealed means "the module enumerates all cases" — right for
+<code>Command</code>, whose <code>when</code> must be exhaustive; wrong for
+<code>System</code>, the framework's open extension point that user modules
+must implement.
+</details>
+
+**Q36.** How is "systems must not mutate the world directly" enforced, and for
+whom?
+
+<details><summary>Answer</summary>
+<code>World</code>'s mutating methods are <code>internal</code>: modules
+outside the framework can't call them at all (compiler-enforced), so external
+systems must use <code>EntityCommands</code>. Inside the framework module it
+remains a documented convention.
+</details>
+
+## ADR 0012 — World-per-request
+
+**Q37.** What does world-per-request make trivially correct, and what does it
+give up?
+
+<details><summary>Answer</summary>
+Concurrency: no two requests share a world, so cross-request synchronization
+questions vanish. Given up: cross-request batching (e.g. one DATABASE tick
+coalescing N pending lookups) — the ambitious shared-world/tick model, parked
+but documented.
+</details>
+
+**Q38.** A full pipeline pass ends with no `HttpResponseComponent` on the
+request entity. What status goes out, and why that one?
+
+<details><summary>Answer</summary>
+500. After a complete pass, "nothing answered" means the server's pipeline is
+mis-wired (a router should have attached at least a 404) — a server-side gap,
+not a client error.
+</details>
+
+**Q39.** Why does the future migration to a shared ticking world not require
+rewriting systems?
+
+<details><summary>Answer</summary>
+Systems only declare phase/priority/filter and talk to the world through
+<code>SystemContext</code> — a ticking scheduler could run the same systems
+over a shared world; only the scheduler and world lifetime change.
+</details>
+
+## ADR 0013 — Netty ↔ coroutines
+
+**Q40.** Why must `HttpRequestComponent.from(msg)` run *before* `scope.launch`,
+not inside it?
+
+<details><summary>Answer</summary>
+<code>SimpleChannelInboundHandler</code> releases the request's pooled
+<code>ByteBuf</code> when <code>channelRead0</code> returns. A coroutine
+touching <code>msg</code> later would read a freed buffer
+(<code>IllegalReferenceCountException</code> at best). Copy to plain immutable
+data on the event-loop thread; the coroutine never sees Netty memory.
+</details>
+
+**Q41.** Why `SupervisorJob` in the server's scope rather than a plain `Job`?
+
+<details><summary>Answer</summary>
+With a plain Job, one uncaught request failure cancels the scope — permanently
+killing request processing for the whole server. SupervisorJob keeps failures
+per-child.
+</details>
+
+**Q42.** The response is written from a `Dispatchers.Default` thread, not the
+event loop. Why is that safe?
+
+<details><summary>Answer</summary>
+<code>ctx.writeAndFlush</code> is explicitly thread-safe: it marshals the
+write onto the channel's event loop itself.
+</details>
+
+**Q43.** Why does the handler's catch rethrow `CancellationException` instead
+of turning it into a 500?
+
+<details><summary>Answer</summary>
+CancellationException is the mechanism of cooperative cancellation (e.g.
+server shutdown cancelling the scope). Swallowing it makes the coroutine
+uncancellable and breaks structured concurrency.
+</details>
+
+**Q44.** A wire-level error (`exceptionCaught`) closes the connection, while a
+pipeline error answers 500 and keeps it open. Why the asymmetry?
+
+<details><summary>Answer</summary>
+A pipeline failure means the <em>request</em> failed but the transport is
+healthy — answer and continue. A decode/I-O failure means the conversation
+itself is broken; there's no coherent way to respond, so drop the connection.
+</details>
+
+## ADR 0014 — Requests as components
+
+**Q45.** The fix for "the query parser doesn't URL-decode" was deletion, not
+repair. What's the principle?
+
+<details><summary>Answer</summary>
+Don't hand-roll what the platform provides — especially parsers, where edge
+cases are where bugs and CVEs live. Netty's <code>QueryStringDecoder</code>
+(already a dependency) does decoding, multi-value keys, and the corner cases.
+</details>
+
+**Q46.** How do error pages get to overrule an earlier response without any
+special mechanism?
+
+<details><summary>Answer</summary>
+The one-component-per-type rule: attaching an
+<code>HttpResponseComponent</code> in a later phase <em>replaces</em> the
+earlier one. Override semantics fall out of storage rules (ADR 0008).
+</details>
+
+**Q47.** Which way does the dependency between `io.ecsweb.core.http` and
+`io.ecsweb.core.ecs` point, and why does the direction matter?
+
+<details><summary>Answer</summary>
+http → ecs, never the reverse. The ECS stays transport-agnostic (it could
+schedule anything); the HTTP layer is an adapter. An ecs → http edge would
+weld the framework to one transport.
+</details>
+
+## ADR 0015 — Logging
+
+**Q48.** Why must `core` depend on `slf4j-api` but never on logback — and what
+does `runtimeOnly` on the app's logback dependency express?
+
+<details><summary>Answer</summary>
+A library dictating the logging backend would fight the embedding
+application (and other libraries) over it; the facade leaves the choice to
+the app. <code>runtimeOnly</code> says: no code compiles against logback —
+it's purely an implementation detail present at runtime.
+</details>
+
+**Q49.** How do Netty's internal logs end up in logback without any bridge
+dependency?
+
+<details><summary>Answer</summary>
+Netty's <code>InternalLoggerFactory</code> auto-detects slf4j on the
+classpath and routes through it; logback is slf4j's backend.
+</details>
+
+## ADR 0016 — Quality gates
+
+**Q50.** The first detekt run produced six findings and three *kinds* of
+response. Name the triage heuristic.
+
+<details><summary>Answer</summary>
+Fix the code when the tool is right; suppress locally with a written
+justification when the code is right <em>here</em> (World's cohesive API,
+the deliberate catch-alls); change the shared config when the code is right
+<em>everywhere</em> (ReturnCount 2→3 for guard clauses).
+</details>
+
+**Q51.** Why does detekt live in the convention plugin instead of each module's
+build script, and why CI instead of a git pre-push hook?
+
+<details><summary>Answer</summary>
+Convention plugin: every current and future module inherits the gate
+automatically — per-module config is forgettable. CI: hooks are per-clone,
+opt-in, and skippable; CI is shared and unskippable.
+</details>
+
+**Q52.** Detekt caught that `App.kt` violated the package-directory convention
+adopted back in ADR 0005. What's the general lesson?
+
+<details><summary>Answer</summary>
+Conventions enforced by discipline decay (this one had already been missed
+once); moving a convention into a tool turns it from a habit into an
+invariant.
+</details>
+
+## ADR 0017 — Benchmarks
+
+**Q53.** Why does a naive `measureTime { repeat(N) { work() } }` loop lie on
+the JVM, and name two JMH mechanisms that fix it.
+
+<details><summary>Answer</summary>
+It measures interpreter/warmup artifacts, and the JIT may dead-code-eliminate
+work whose result is unused; GC and OSR add noise. JMH: forked JVMs, warmup
+iterations, blackholes consuming results, multiple measured iterations with
+error bars.
+</details>
+
+**Q54.** What did the first numbers (~2.2µs/request for a full pipeline pass,
+~2.6µs with 8 systems) settle, and what do they *not* license?
+
+<details><summary>Answer</summary>
+Settled: the ECS machinery costs microseconds — noise next to network/DB
+work, so the architecture is not the bottleneck; marginal per-system cost is
+tens of nanoseconds. Not licensed: fine-grained regression claims (3
+iterations, wide error bars) or cross-machine comparisons.
+</details>
+
+**Q55.** Why are benchmarks excluded from CI?
+
+<details><summary>Answer</summary>
+Shared CI runners have noisy neighbors and varying hardware — results are
+noise, not measurements. Perf tracking needs a dedicated runner and trend
+tooling.
+</details>
+
+## ADR 0018 — Routing
+
+**Q56.** What does a route map to in this framework, and why not a handler
+lambda?
+
+<details><summary>Answer</summary>
+A match attaches components — <code>RouteMatchComponent</code> plus an
+optional typed payload (e.g. <code>UserLookup(id)</code>); systems filter on
+the payload type. A handler would be behavior living inside data, invisible
+to phases/priorities/filters — the pipeline would degenerate into decoration
+around a conventional framework.
+</details>
+
+**Q57.** How does 404 handling work without any special-casing in the router?
+
+<details><summary>Answer</summary>
+<code>NotFoundSystem</code> filters on <em>absence</em>:
+<code>without = {RouteMatchComponent, HttpResponseComponent}</code>. "Nobody
+claimed this request" is an ordinary query; the router just doesn't attach
+anything on a miss.
+</details>
+
+**Q58.** Why did a KDoc example break the build two files away?
+
+<details><summary>Answer</summary>
+Kotlin block comments <em>nest</em>: the literal slash-star inside
+<code>/static/*</code> in a KDoc opened a nested comment that never closed —
+an unclosed-comment syntax error surfacing elsewhere.
+</details>
+
+## ADR 0019 — API surface honesty
+
+**Q59.** State the `api` vs `implementation` rule, and the two ways this
+project tripped it in one build.
+
+<details><summary>Answer</summary>
+<code>api</code> = consumers compile against it (it appears in your public
+API); <code>implementation</code> = internal only. Trips: (1) public
+<code>inline</code> <code>jsonResponse</code> compiles its body into callers,
+so the serialization runtime is API; (2) <code>Route(HttpMethod, …)</code>
+exposes Netty types, so <code>netty-codec-http</code> is API — Gradle failed
+the app's build until the declaration told the truth.
+</details>
+
+**Q60.** Why does the serialization compiler plugin live in `app` and not
+`core`?
+
+<details><summary>Answer</summary>
+The plugin generates serializers for <code>@Serializable</code> classes, and
+only <code>app</code> declares any. <code>core</code> just needs the runtime
+(as <code>api</code>) for its inline helper.
+</details>
+
+## ADR 0020 — Correlation ids
+
+**Q61.** Why is the correlation id a UUID string component when ADR 0007
+banished UUIDs from entity ids?
+
+<details><summary>Answer</summary>
+ADR 0007's line: internal identity = generational index; identity that
+<em>leaves the process</em> (logs, headers, gateways) = external, carried as
+a component. Correlation ids are external — and often not even ours
+(upstream <code>X-Request-Id</code> is honored so traces span services).
+</details>
+
+**Q62.** Why is the id minted in the Netty handler rather than by a
+PRE_ROUTING system?
+
+<details><summary>Answer</summary>
+It must wrap the <em>whole</em> pipeline — including the failure logging that
+runs when systems couldn't — so it can't be produced inside the pipeline.
+Infrastructure that must surround execution lives in the transport.
+</details>
+
+**Q63.** Why is plain `MDC.put` useless in a coroutine, and what does
+`MDCContext` actually do?
+
+<details><summary>Answer</summary>
+MDC is thread-local; a coroutine may resume on a different thread after any
+suspension, losing the map. <code>MDCContext</code> is a
+<code>ThreadContextElement</code>: the coroutine machinery re-installs the
+map on every resume and restores the old one on suspend.
+</details>
+
+**Q64.** The MDC test failed although the wiring was correct. What was wrong,
+and what's the lesson?
+
+<details><summary>Answer</summary>
+Core's test runtime had no slf4j backend, and backend-less slf4j installs a
+<em>no-op MDC adapter</em> — <code>put</code> silently does nothing. Fix:
+<code>testRuntimeOnly(logback)</code> (a test runtime is an application
+context, per ADR 0015). Lesson: a facade without a backend pretends rather
+than fails; only behavior-asserting tests notice.
+</details>
+
+## ADR 0021 — Own vocabulary
+
+**Q65.** What are the two machine-checkable proofs that the Netty leak is
+sealed, and why is the second one self-maintaining?
+
+<details><summary>Answer</summary>
+(1) Zero <code>io.netty</code> imports in the app module; (2)
+<code>netty-codec-http</code> demoted from <code>api</code> to
+<code>implementation</code>. Self-maintaining because any future Netty type
+leaking into public API will fail a consumer's compile — the dependency
+declaration polices the boundary forever.
+</details>
+
+**Q66.** Why is `HttpMethod` a value class over a String and not an enum?
+
+<details><summary>Answer</summary>
+HTTP's method set isn't closed (custom methods are legal), so an enum would
+misrepresent the domain; a <code>@JvmInline</code> value class erases to a
+plain String at runtime — the abstraction costs nothing.
+</details>
+
+**Q67.** Our `HttpStatus` deliberately has no reason phrase. Where do reason
+phrases come from, and what principle put them there?
+
+<details><summary>Answer</summary>
+The transport adapter supplies them at encode time
+(<code>HttpResponseStatus.valueOf(code)</code>). Reason phrases are a wire
+detail — the framework type carries only what systems decide on: the code.
+</details>
+
+**Q68.** Replacing Netty's headers with our own fixed a bug that wasn't the
+stated goal. Which?
+
+<details><summary>Answer</summary>
+<code>HttpRequestComponent</code> claimed to be immutable but held Netty's
+<em>mutable</em> HttpHeaders. The framework-own type is genuinely immutable —
+and adds correct case-insensitive name lookup per RFC 9110.
+</details>
+
+**Q69.** The wire-level handler tests still import Netty types. Why is that
+correct rather than a leftover?
+
+<details><summary>Answer</summary>
+They test the adapter itself — the one place both vocabularies legitimately
+meet. Asserting on the Netty side verifies the conversion, which
+framework-typed assertions couldn't see.
+</details>
+
+---
+
+## Quiz history
+
+### Round 1 — 2026-08-26 (after Phases 0–2)
+
+Six questions across ADRs 0001, 0004, 0007, 0008, 0011. Result: 2 solid, 3 partial, 1 miss.
+
+| Topic | Result | Note |
+|---|---|---|
+| Three JVMs in a Gradle build (0001) | ~ partial | Knew the cause (Java 11 default); missed launcher/daemon/toolchain split and that the *daemon* was the failing one |
+| PriorityQueue iteration bug (0004) | ✗ miss | Believed the queue was sorted — it's the opposite: only `poll()` is ordered, iteration is raw heap layout |
+| `coroutineScope` guarantees (0004) | ~ partial | Got the phase barrier; missed structured-concurrency parent + sibling cancellation on failure |
+| Generation in entity ids (0007) | ~ partial | Got recycling/pool-size; modeled generation as "history" — it's a stale-handle (ABA) detector preventing cross-request aliasing |
+| Type-major storage (0008) | ✓ solid | |
+| Deferred spawn with immediate id (0011) | ✓ solid | Bonus: independently connected deferred liveness to phase rollback |
+
+**Focus for next round:** heap-vs-sorted (Q10/Q11), the three-JVM model (Q1–Q3),
+generation-as-ABA-guard (Q22–Q23), the three `coroutineScope` guarantees (Q12).
+
+### Round 2 — 2026-08-26 (after Phase 4; round-1 weak spots retested in new scenarios)
+
+Result: 3 solid, 2 partial, 3 misses. Both attempted round-1 retests improved.
+
+| Topic | Result | Note |
+|---|---|---|
+| Three JVMs, applied (0001) | ~ partial | Attributed JVM download to the wrapper — the wrapper fetches *Gradle*; the daemon JVM comes from `gradle-daemon-jvm.properties` provisioning |
+| Heap ordering, applied (0004) | ✓ solid | **Miss → solid.** Correctly: only `poll()` is ordered, traversal isn't |
+| Deleting `coroutineScope` (0004) | ✗ miss | Self-identified gap: coroutines fundamentals. Key sentence: the barrier, cleanup, and error propagation are all "scope doesn't return until every child finishes" |
+| Stale handle walk-through (0007) | ~ partial↑ | Model corrected: "protects leaks between requests" (was "history"). Mechanics to retain: generation turns a silent leak into a clean miss |
+| ByteBuf copy-before-async (0013) | ✗ miss | Netty pooling/refcounts unfamiliar. Same disease as stale handles: reference held past its lifetime |
+| SupervisorJob vs Job (0013) | ✓ solid | Refinement: supervisor *contains* failure, it doesn't restore/restart anything |
+| Detekt triage (0016) | ✗ skip | Hasn't used detekt yet; heuristic re-taught (fix / suppress-with-reason / config) |
+| Why JMH (0017) | ✓ solid | Named JIT warmup; add dead-code elimination + Blackhole to vocabulary |
+
+**Focus for next round:** coroutines fundamentals (structured concurrency, scopes,
+cancellation — Q12, Q41, Q43), Netty buffer lifecycle (Q40), detekt triage (Q50),
+finish the three-JVM model (Q1). Generations: one more scenario retest to confirm.

@@ -1,0 +1,94 @@
+package io.ecsweb.core.http
+
+import io.netty.buffer.Unpooled
+import io.netty.channel.ChannelFutureListener
+import io.netty.channel.ChannelHandlerContext
+import io.netty.channel.SimpleChannelInboundHandler
+import io.netty.handler.codec.http.DefaultFullHttpResponse
+import io.netty.handler.codec.http.FullHttpRequest
+import io.netty.handler.codec.http.HttpHeaderNames
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.netty.handler.codec.http.HttpUtil
+import io.netty.handler.codec.http.HttpVersion
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.slf4j.MDCContext
+import org.slf4j.LoggerFactory
+
+/**
+ * Bridges Netty to the ECS pipeline (ADR 0013): copies the request out of the
+ * pooled buffer on the event-loop thread, runs the pipeline in [scope] off the
+ * event loop, and writes the response back — `writeAndFlush` is thread-safe
+ * and marshals to the channel's event loop itself.
+ */
+internal class HttpRequestHandler(
+    private val scope: CoroutineScope,
+    private val processor: RequestProcessor,
+) : SimpleChannelInboundHandler<FullHttpRequest>() {
+
+    override fun channelRead0(ctx: ChannelHandlerContext, msg: FullHttpRequest) {
+        // Everything needed later must be extracted HERE: SimpleChannelInboundHandler
+        // releases msg (and its pooled ByteBuf) as soon as this method returns.
+        val request = HttpRequestComponent.from(msg)
+        val keepAlive = HttpUtil.isKeepAlive(msg)
+        // Honor an upstream gateway's id; otherwise mint one (ADR 0020).
+        val correlationId = msg.headers()[REQUEST_ID_HEADER] ?: UUID.randomUUID().toString()
+
+        // MDCContext re-installs the id into slf4j's thread-local MDC on every
+        // thread the coroutine resumes on — plain MDC.put would be lost at the
+        // first suspension (ADR 0020).
+        scope.launch(MDCContext(mapOf(MDC_REQUEST_ID_KEY to correlationId))) {
+            val response = try {
+                processor.process(request, correlationId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // Deliberate boundary catch-all: this is where ADR 0011's
+                // fail-fast pipeline errors become HTTP, whatever their type.
+                logger.error("Pipeline failed for {} {}", request.method, request.path, e)
+                HttpResponseComponent(
+                    status = HttpStatus.INTERNAL_SERVER_ERROR,
+                    body = "Internal Server Error\n",
+                )
+            }
+            writeResponse(ctx, response, keepAlive, correlationId)
+        }
+    }
+
+    private fun writeResponse(
+        ctx: ChannelHandlerContext,
+        response: HttpResponseComponent,
+        keepAlive: Boolean,
+        correlationId: String,
+    ) {
+        val content = Unpooled.copiedBuffer(response.body, StandardCharsets.UTF_8)
+        // The single point where framework status becomes wire status (ADR 0021);
+        // valueOf supplies standard reason phrases for known codes.
+        val nettyStatus = HttpResponseStatus.valueOf(response.status.code)
+        val nettyResponse = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, nettyStatus, content)
+        nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
+        nettyResponse.headers()[REQUEST_ID_HEADER] = correlationId
+        HttpUtil.setContentLength(nettyResponse, content.readableBytes().toLong())
+        HttpUtil.setKeepAlive(nettyResponse, keepAlive)
+
+        val future = ctx.writeAndFlush(nettyResponse)
+        if (!keepAlive) {
+            future.addListener(ChannelFutureListener.CLOSE)
+        }
+    }
+
+    override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
+        // Decode/IO failure on the wire: no sensible response possible, drop the connection.
+        logger.warn("Closing {} after transport error", ctx.channel(), cause)
+        ctx.close()
+    }
+
+    companion object {
+        const val REQUEST_ID_HEADER = "X-Request-Id"
+        const val MDC_REQUEST_ID_KEY = "requestId"
+        private val logger = LoggerFactory.getLogger(HttpRequestHandler::class.java)
+    }
+}

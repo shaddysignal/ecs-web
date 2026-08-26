@@ -1,0 +1,103 @@
+# ecs-web Roadmap
+
+What this framework is trying to become, in deliberate stages. Companion to
+[TODO.md](TODO.md) (the working checklist) and [docs/decisions/](docs/decisions/)
+(why each fork went the way it did).
+
+## Vision
+
+A small, honest Kotlin web framework where **the request pipeline is an
+Entity-Component-System**: requests are entities, everything learned about a
+request is a component, and all behavior lives in phase-ordered, filter-driven
+systems. Two audiences on purpose:
+
+1. **Users** get middleware-without-a-middleware-chain: features compose by
+   attaching components and filtering on them, never by wrapping call chains.
+2. **Learners** get a codebase where every design decision has an ADR, a quiz
+   bank, and measured performance claims.
+
+## Principles (the constitution)
+
+- **Data on entities, behavior in systems, scheduling in the pipeline** — no
+  lifecycle hooks, no handlers hiding inside data (ADR 0009, 0018).
+- **The ECS knows nothing about HTTP** — transports are adapters; the
+  dependency arrow points one way (ADR 0014).
+- **Applications see only framework types** — third-party vocabularies
+  (Netty's, today) stop at the adapter; the example app compiling with zero
+  `io.netty` imports is a standing invariant (ADR 0021).
+- **Mutation is buffered, phases are barriers** — correctness by construction,
+  not convention, wherever a module boundary lets the compiler enforce it
+  (ADR 0002, 0011).
+- **Measure before optimizing** — performance claims cite JMH numbers
+  (ADR 0017); dependencies follow usage (ADR 0005).
+- **Decisions are documented when made, revisited when their trigger fires** —
+  every ADR carries a "revisit when".
+
+## Where we are — v0.1, the walking skeleton (2026-08-26)
+
+Netty HTTP/1.1 (epoll/kqueue/nio auto-selected) → coroutine bridge →
+world-per-request pipeline over 8 phases → routing that attaches typed
+components → JSON responses → correlation ids in logs and headers. Quality
+floor: 42 tests (unit → EmbeddedChannel → real socket), detekt, CI, JMH
+baseline (~2.2–2.6 µs framework overhead per request). Seventeen ADRs.
+
+## v0.2 — Ergonomics & requests-in-full
+
+The goal: a small REST service is *pleasant*, not just possible.
+
+- **Typed request bodies**: `jsonBody<T>()` on the request component;
+  malformed JSON → 400 via an error component, not an exception.
+- **Response headers** on `HttpResponseComponent` (cookies, cache-control,
+  redirects need them).
+- **Error components**: `ErrorComponent` + a RESPONSE-phase system rendering
+  it — the "error page overrules half-built response" flow ADR 0014 sketched,
+  and per-route error mapping.
+- **Request timeouts**: cancellation-based deadline around the pipeline —
+  the first real consumer of coroutine cancellation end-to-end.
+- **Graceful shutdown draining**: stop accepting, let in-flight requests
+  finish (bounded), then close — `close()` currently cancels them.
+- **Route groups / DSL sugar** once route lists get long enough to hurt.
+
+## v0.3 — Production trimmings
+
+- **TLS** (Netty SslHandler; decide JDK vs BoringSSL — new ADR).
+- **Metrics**: request counts/latencies per route as a POST_PROCESSING
+  system — observability as ordinary systems is the thesis working.
+- **Static file serving** (the `/static/` + `*` wildcard route exists;
+  streaming file regions don't yet).
+- **HTTP/2** — forces the response model to handle streams; sizable ADR.
+- **Structured logging** (JSON encoder; correlation ids already flow).
+
+## v1.0 — The parked ambition (ADR 0012's revisit clause)
+
+**The shared-world ticking scheduler.** All in-flight requests live as
+entities in one world; each tick runs each phase over every entity currently
+in it; DATABASE-phase systems see *all* pending lookups at once and batch
+them. This is where ECS-for-web stops being an architecture experiment and
+starts being a performance thesis. Gated on a measured workload where
+batching wins (the honest trigger written into ADR 0012). Prerequisites the
+codebase has been quietly accumulating:
+
+- Systems already declare phase + filter and mutate only through buffers —
+  they survive the scheduler swap unchanged (the design's escape hatch).
+- Per-entity phase tracking, response correlation back to channels, and tick
+  latency budgeting — the new machinery, each deserving its ADR.
+- Storage upgrade to sparse sets if entity counts demand it (ADR 0008's
+  documented upgrade path), and scheduler-*inferred* isolation from filters
+  replacing the trust-based `isolated` flag (ADR 0003/0004's ambition).
+
+## Non-goals
+
+- **Annotation/reflection magic** (`@GetMapping`-style): routing stays
+  explicit data — inspectable, testable, no classpath scanning.
+- **Blocking-IO compatibility layers**: coroutines end to end.
+- **Being Spring**: no DI container, no configuration framework — the app
+  wires its pipeline in `main`, and that's a feature.
+- **HTTP/1.1 pipelining** (out-of-order responses accepted; browsers don't
+  pipeline — ADR 0013).
+
+## The educational thread, forever
+
+Every milestone lands with ADRs for its decisions, quiz questions for its
+concepts, and JMH deltas for its performance claims. The quiz history in
+[docs/QUIZ.md](docs/QUIZ.md) tracks what stuck.

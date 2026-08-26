@@ -1,0 +1,150 @@
+package io.ecsweb.core.http
+
+import io.ecsweb.core.ecs.ExecutionPhase
+import io.ecsweb.core.ecs.System
+import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.SystemPipeline
+import io.netty.channel.embedded.EmbeddedChannel
+import io.netty.handler.codec.http.DefaultFullHttpRequest
+import io.netty.handler.codec.http.FullHttpResponse
+import io.netty.handler.codec.http.HttpHeaderNames
+import io.netty.handler.codec.http.HttpHeaderValues
+import io.netty.handler.codec.http.HttpMethod
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.netty.handler.codec.http.HttpUtil
+import io.netty.handler.codec.http.HttpVersion
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.slf4j.MDC
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+internal class HttpRequestHandlerTest {
+
+    // Dispatchers.Unconfined runs the coroutine inline on the test thread until
+    // its first suspension; our test systems never suspend, so the response is
+    // written synchronously and EmbeddedChannel can read it immediately.
+    private fun channelWith(vararg systems: System): EmbeddedChannel {
+        val pipeline = SystemPipeline()
+        systems.forEach(pipeline::register)
+        return EmbeddedChannel(
+            HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline))
+        )
+    }
+
+    private fun get(uri: String) = DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, uri)
+
+    @Test
+    fun `writes the pipeline's response with content-length and body`() {
+        val channel = channelWith(EchoSystem())
+
+        channel.writeInbound(get("/greet?name=Ann"))
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertEquals(HttpResponseStatus.OK, response.status())
+        assertEquals("Hello, Ann!\n", response.content().toString(StandardCharsets.UTF_8))
+        assertEquals(
+            response.content().readableBytes().toLong(),
+            HttpUtil.getContentLength(response),
+        )
+        response.release()
+    }
+
+    @Test
+    fun `pipeline failure is mapped to a 500 and the connection survives`() {
+        val channel = channelWith(object : System {
+            override val phase = ExecutionPhase.BUSINESS_LOGIC
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) = error("boom")
+        })
+
+        channel.writeInbound(get("/"))
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR, response.status())
+        assertTrue(channel.isOpen, "a handled pipeline error must not kill the connection")
+        response.release()
+    }
+
+    @Test
+    fun `keep-alive connection stays open`() {
+        val channel = channelWith(EchoSystem())
+
+        channel.writeInbound(get("/")) // HTTP/1.1 default is keep-alive
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertTrue(HttpUtil.isKeepAlive(response))
+        assertTrue(channel.isOpen)
+        response.release()
+    }
+
+    @Test
+    fun `a correlation id is generated and echoed on the response`() {
+        val channel = channelWith(EchoSystem())
+
+        channel.writeInbound(get("/"))
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        val echoed = response.headers()[HttpRequestHandler.REQUEST_ID_HEADER]
+        assertNotNull(echoed, "response must carry ${HttpRequestHandler.REQUEST_ID_HEADER}")
+        assertTrue(echoed.isNotBlank())
+        response.release()
+    }
+
+    @Test
+    fun `an upstream correlation id is honored, not replaced`() {
+        val channel = channelWith(EchoSystem())
+        val request = get("/")
+        request.headers()[HttpRequestHandler.REQUEST_ID_HEADER] = "gateway-7"
+
+        channel.writeInbound(request)
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertEquals("gateway-7", response.headers()[HttpRequestHandler.REQUEST_ID_HEADER])
+        response.release()
+    }
+
+    @Test
+    fun `the correlation id is visible in the MDC while systems run`() {
+        var mdcSeen: String? = null
+        val witness = object : System {
+            override val phase = ExecutionPhase.BUSINESS_LOGIC
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                mdcSeen = MDC.get(HttpRequestHandler.MDC_REQUEST_ID_KEY)
+            }
+        }
+        val channel = channelWith(witness, EchoSystem())
+        val request = get("/")
+        request.headers()[HttpRequestHandler.REQUEST_ID_HEADER] = "mdc-42"
+
+        channel.writeInbound(request)
+        channel.readOutbound<FullHttpResponse>()?.release()
+
+        assertEquals("mdc-42", mdcSeen, "MDCContext must carry the id into pipeline execution")
+    }
+
+    @Test
+    fun `connection-close request closes the channel after the response`() {
+        val channel = channelWith(EchoSystem())
+        val request = get("/")
+        request.headers()[HttpHeaderNames.CONNECTION] = HttpHeaderValues.CLOSE
+
+        channel.writeInbound(request)
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertFalse(HttpUtil.isKeepAlive(response))
+        assertFalse(channel.isOpen, "Connection: close must close the channel after writing")
+        response.release()
+    }
+}

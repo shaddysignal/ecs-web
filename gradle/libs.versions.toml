@@ -1,0 +1,37 @@
+# Version catalog is a central place for you to declare and version dependencies
+# https://docs.gradle.org/current/userguide/platforms.html#sub:version-catalog
+# https://docs.gradle.org/current/userguide/platforms.html#sub::toml-dependencies-format
+
+[versions]
+kotlin = "2.2.20"
+kotlinxCoroutines = "1.10.2"
+kotlinxSerializationJSON = "1.8.1"
+netty = "4.2.7.Final"
+slf4j = "2.0.17"
+logback = "1.5.18"
+detekt = "1.23.8"
+
+[libraries]
+kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+detektGradlePlugin = { module = "io.gitlab.arturbosch.detekt:detekt-gradle-plugin", version.ref = "detekt" }
+# Logging: core depends on the slf4j facade only; the app picks the implementation (ADR 0015).
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+kotlinxCoroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
+# Bridges coroutine context and slf4j's thread-local MDC (ADR 0020).
+kotlinxCoroutinesSlf4j = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-slf4j", version.ref = "kotlinxCoroutines" }
+kotlinxSerialization = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJSON" }
+# Fine-grained Netty artifacts instead of the netty-all aggregator (see ADR 0006).
+# netty-handler -> transport, buffer, codec; netty-codec-http -> HTTP codec on top.
+netty-handler = { group = "io.netty", name = "netty-handler", version.ref = "netty" }
+netty-codec-http = { group = "io.netty", name = "netty-codec-http", version.ref = "netty" }
+# JVM-side classes of the native transports (compile-time API)...
+netty-transport-classes-epoll = { group = "io.netty", name = "netty-transport-classes-epoll", version.ref = "netty" }
+netty-transport-classes-kqueue = { group = "io.netty", name = "netty-transport-classes-kqueue", version.ref = "netty" }
+# ...and the per-OS native libraries (runtime only, added with classifiers in core/build.gradle.kts).
+netty-transport-native-epoll = { group = "io.netty", name = "netty-transport-native-epoll", version.ref = "netty" }
+netty-transport-native-kqueue = { group = "io.netty", name = "netty-transport-native-kqueue", version.ref = "netty" }
+
+[plugins]
+jmh = { id = "me.champeau.jmh", version = "0.7.3" }
+kotlinPluginSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
