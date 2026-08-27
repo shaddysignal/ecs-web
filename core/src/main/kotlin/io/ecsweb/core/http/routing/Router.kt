@@ -28,13 +28,9 @@ class Route(
 ) {
     private val routePattern = RoutePattern(pattern)
 
+    /** Exact-method match only — protocol fallbacks are router policy (ADR 0040). */
     internal fun match(method: HttpMethod, path: String): List<Component>? {
-        // HEAD falls back to GET routes (RFC 9110: HEAD is GET without a
-        // body) — the transport strips the body (ADR 0038). Systems still
-        // see the truthful method on the request component.
-        val methodOk = method == this.method ||
-            (method == HttpMethod.HEAD && this.method == HttpMethod.GET)
-        if (!methodOk) return null
+        if (method != this.method) return null
         val match = routePattern.match(path) ?: return null
         return listOfNotNull(match, payload?.invoke(match))
     }
@@ -52,10 +48,21 @@ class Route(
  * Method semantics (ADR 0038): a path that exists under *other* methods is
  * not a 404 — it's 405 with an `Allow` header (as error data, so renderers
  * negotiate its look); a plain OPTIONS to such a path answers 204 + Allow.
+ *
+ * Every spec behavior is default-on but declinable (ADR 0040) — correctness
+ * is the default, not a cage. Matching is two-pass: exact-method routes win
+ * over the HEAD→GET fallback regardless of registration order, so an
+ * explicit `Route(HEAD, …)` is a first-class override, not an ordering
+ * accident. `respondMethodNotAllowed = false` restores uniform 404s — the
+ * stealth stance ADR 0029 takes for files, for apps that extend it to
+ * routes.
  */
 class RouterSystem(
     private val routes: List<Route>,
     override val priority: Int = 0,
+    private val headFallsBackToGet: Boolean = true,
+    private val respondMethodNotAllowed: Boolean = true,
+    private val answerPlainOptions: Boolean = true,
 ) : System {
     override val phase = ExecutionPhase.ROUTING
     override val filter = EntityFilter(
@@ -71,33 +78,56 @@ class RouterSystem(
     }
 
     private fun route(context: SystemContext, entity: Entity, request: HttpRequestComponent) {
-        val allowedHere = linkedSetOf<String>()
-        for (candidate in routes) {
-            val components = candidate.match(request.method, request.path)
-            if (components != null) {
-                components.forEach { context.commands.attach(entity, it) }
-                return
-            }
-            if (candidate.pathMatches(request.path)) allowedHere += candidate.method.name
+        // Pass 1: exact method — an explicit route always wins (ADR 0040).
+        // Pass 2: HEAD borrows GET routes (RFC 9110), unless declined.
+        val matched = attachFirstMatch(context, entity, request.method, request.path) ||
+            (
+                headFallsBackToGet && request.method == HttpMethod.HEAD &&
+                    attachFirstMatch(context, entity, HttpMethod.GET, request.path)
+                )
+        if (matched) return
+
+        val allowedHere = if (respondMethodNotAllowed || answerPlainOptions) {
+            routes.filter { it.pathMatches(request.path) }.mapTo(linkedSetOf()) { it.method.name }
+        } else {
+            emptySet() // both hatches declined → stay unrouted (stealth 404)
         }
         if (allowedHere.isEmpty()) return // truly unrouted — NotFoundSystem's territory
 
         val allow = allowHeaderValue(allowedHere)
-        val outcome = if (request.method == HttpMethod.OPTIONS) {
-            HttpResponseComponent(status = HttpStatus.NO_CONTENT, headers = HttpHeaders.of("Allow" to allow))
-        } else {
-            ErrorComponent(
-                status = HttpStatus.METHOD_NOT_ALLOWED,
-                message = "${request.method} not allowed for ${request.path} (allowed: $allow)",
-                headers = HttpHeaders.of("Allow" to allow),
+        val isOptions = request.method == HttpMethod.OPTIONS
+        when {
+            isOptions && answerPlainOptions -> context.commands.attach(
+                entity,
+                HttpResponseComponent(status = HttpStatus.NO_CONTENT, headers = HttpHeaders.of("Allow" to allow)),
+            )
+            !isOptions && respondMethodNotAllowed -> context.commands.attach(
+                entity,
+                ErrorComponent(
+                    status = HttpStatus.METHOD_NOT_ALLOWED,
+                    message = "${request.method} not allowed for ${request.path} (allowed: $allow)",
+                    headers = HttpHeaders.of("Allow" to allow),
+                ),
             )
         }
-        context.commands.attach(entity, outcome)
+    }
+
+    private fun attachFirstMatch(
+        context: SystemContext,
+        entity: Entity,
+        method: HttpMethod,
+        path: String,
+    ): Boolean {
+        val components = routes.firstNotNullOfOrNull { it.match(method, path) } ?: return false
+        components.forEach { context.commands.attach(entity, it) }
+        return true
     }
 
     private fun allowHeaderValue(methods: Set<String>): String {
         val all = LinkedHashSet(methods)
-        if (HttpMethod.GET.name in all) all += HttpMethod.HEAD.name // GET implies HEAD (ADR 0038)
+        if (headFallsBackToGet && HttpMethod.GET.name in all) {
+            all += HttpMethod.HEAD.name // GET implies HEAD only while the fallback is on
+        }
         all += "OPTIONS"
         return all.joinToString(", ")
     }

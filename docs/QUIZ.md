@@ -1225,6 +1225,37 @@ suite institutionalizes hostile probing so the gap class can't silently
 return.
 </details>
 
+## ADR 0040 — Escape hatches
+
+**Q119.** What self-contradiction between ADR 0029 and ADR 0038 did the
+escape-hatch question expose?
+
+<details><summary>Answer</summary>
+Files answer uniform 404s so probes can't map what exists (0029); routes
+answered 405 + Allow, <em>confirming</em> path existence to the same probes
+(0038) — with no way to decline. <code>respondMethodNotAllowed = false</code>
+restores the stealth stance for routes.
+</details>
+
+**Q120.** Why did the HEAD→GET fallback move out of `Route.match` into
+`RouterSystem`, and what does two-pass matching fix?
+
+<details><summary>Answer</summary>
+Fallback is <em>policy</em>, and policy belongs to the system, not the route
+data. Two-pass (exact methods first, fallbacks second) makes an explicit
+HEAD route beat the fallback regardless of registration order — override
+becomes a mechanism instead of an ordering accident.
+</details>
+
+**Q121.** State the line that keeps HEAD body-stripping welded while
+everything else became declinable.
+
+<details><summary>Answer</summary>
+You may break your protocol; you may not break the transport. A body on a
+keep-alive HEAD response gets parsed as the next response's status line —
+it corrupts every subsequent exchange on the connection, not just yours.
+</details>
+
 ---
 
 ## Quiz history

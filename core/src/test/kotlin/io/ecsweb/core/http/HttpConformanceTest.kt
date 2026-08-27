@@ -117,6 +117,66 @@ internal class HttpConformanceTest {
         assertNotNull(response.headers["allow"])
     }
 
+    // ---- escape hatches (ADR 0040): defaults correct, all declinable ----
+
+    private fun pipelineWithRouter(router: io.ecsweb.core.http.routing.RouterSystem) =
+        SystemPipeline().apply {
+            register(router)
+            register(AnswerSystem())
+            register(ErrorRenderingSystem())
+            register(NotFoundSystem())
+        }
+
+    @Test
+    fun `an explicit HEAD route beats the GET fallback regardless of order`() = runBlocking {
+        var explicitHeadHit = false
+        val headMarker = object : io.ecsweb.core.ecs.Component {}
+        val router = io.ecsweb.core.http.routing.RouterSystem(
+            routes {
+                get("/things/{id}") { Marker }              // registered FIRST
+                route(HttpMethod.HEAD, "/things/{id}") {    // explicit HEAD, second
+                    explicitHeadHit = true
+                    headMarker
+                }
+            },
+        )
+
+        RequestProcessor(pipelineWithRouter(router))
+            .process(testRequest("/things/1", method = HttpMethod.HEAD))
+
+        assertTrue(explicitHeadHit, "explicit routes must win over fallbacks, not lose by ordering")
+    }
+
+    @Test
+    fun `stealth mode answers uniform 404 for wrong methods`() = runBlocking {
+        val router = io.ecsweb.core.http.routing.RouterSystem(
+            routes { get("/things/{id}") { Marker } },
+            respondMethodNotAllowed = false,
+            answerPlainOptions = false,
+        )
+
+        val response = RequestProcessor(pipelineWithRouter(router))
+            .process(testRequest("/things/1", method = HttpMethod.DELETE))
+
+        assertEquals(HttpStatus.NOT_FOUND, response.status, "declined 405 must not reveal path existence")
+        assertNull(response.headers["allow"])
+    }
+
+    @Test
+    fun `declining the HEAD fallback makes HEAD a 405 without HEAD in Allow`() = runBlocking {
+        val router = io.ecsweb.core.http.routing.RouterSystem(
+            routes { get("/things/{id}") { Marker } },
+            headFallsBackToGet = false,
+        )
+
+        val response = RequestProcessor(pipelineWithRouter(router))
+            .process(testRequest("/things/1", method = HttpMethod.HEAD))
+
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.status)
+        val allow = assertNotNull(response.headers["allow"])
+        assertTrue("HEAD" !in allow, "a declined fallback must not advertise HEAD; Allow was: $allow")
+    }
+
     // ---- CORS (ADR 0039) ----
 
     @Test
