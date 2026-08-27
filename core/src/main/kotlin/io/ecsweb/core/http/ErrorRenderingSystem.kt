@@ -40,7 +40,12 @@ class ErrorRenderingSystem(
     }
 
     companion object {
-        const val RENDER_LAST = Int.MAX_VALUE
+        /**
+         * High but deliberately not Int.MAX_VALUE (ADR 0034): custom
+         * marker-filtered renderers register *above* this so their buffers
+         * apply after the default's — attach-replaces makes them win.
+         */
+        const val RENDER_LAST = 1_000_000
         private val logger = LoggerFactory.getLogger(ErrorRenderingSystem::class.java)
     }
 }

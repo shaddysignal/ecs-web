@@ -43,6 +43,36 @@ internal class ErrorRenderingTest {
     }
 
     @Test
+    fun `a marker-filtered renderer above RENDER_LAST overrides the default`() = runBlocking {
+        val htmlRenderer = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = ErrorRenderingSystem.RENDER_LAST + 1_000 // ADR 0034
+            override val filter = EntityFilter(
+                with = setOf(ErrorComponent::class, HttpRequestComponent::class),
+            )
+            override suspend fun execute(context: SystemContext) {
+                for (entity in context.entities) {
+                    val error = context.world.get<ErrorComponent>(entity) ?: continue
+                    context.commands.attach(
+                        entity,
+                        HttpResponseComponent(error.status, "text/html", "<h1>${error.message}</h1>"),
+                    )
+                }
+            }
+        }
+        val pipeline = SystemPipeline().apply {
+            register(erroringSystem(ExecutionPhase.VALIDATION, ErrorComponent(HttpStatus.NOT_FOUND, "gone")))
+            register(ErrorRenderingSystem()) // default JSON renderer
+            register(htmlRenderer)
+        }
+
+        val response = RequestProcessor(pipeline).process(testRequest("/x"))
+
+        assertEquals("text/html", response.contentType, "the custom renderer must win by buffer order")
+        assertEquals("<h1>gone</h1>", response.bodyText)
+    }
+
+    @Test
     fun `an error overrules a success response another system attached`() = runBlocking {
         val pipeline = SystemPipeline().apply {
             register(EchoSystem()) // attaches a 200 in RESPONSE

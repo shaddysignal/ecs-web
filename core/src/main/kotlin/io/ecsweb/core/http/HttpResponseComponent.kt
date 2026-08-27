@@ -8,15 +8,13 @@ import io.ecsweb.core.ecs.Component
  * (one-component-per-type rule, ADR 0008) — later phases can overrule earlier
  * ones, e.g. an error page overwriting a half-built success response.
  *
- * The body is bytes (ADR 0028) — HTTP bodies *are* bytes; text is the special
- * case, served by the [String] constructor and [bodyText]. Deliberately not a
- * data class: `ByteArray` breaks structural equality, and component identity
- * comparison was never part of the contract.
+ * The body is a sealed [ResponseBody] (ADR 0031); the [String] and
+ * [ByteArray] constructors keep the common in-memory cases terse.
  */
 class HttpResponseComponent(
     val status: HttpStatus = HttpStatus.OK,
     val contentType: String = "text/plain; charset=utf-8",
-    val body: ByteArray = EMPTY_BODY,
+    val body: ResponseBody = ResponseBody.EMPTY,
     val headers: HttpHeaders = HttpHeaders.EMPTY,
 ) : Component {
 
@@ -25,15 +23,22 @@ class HttpResponseComponent(
         contentType: String = "text/plain; charset=utf-8",
         body: String,
         headers: HttpHeaders = HttpHeaders.EMPTY,
-    ) : this(status, contentType, body.encodeToByteArray(), headers)
+    ) : this(status, contentType, ResponseBody.Bytes(body.encodeToByteArray()), headers)
 
-    /** The body decoded as UTF-8 — for text responses and assertions. */
-    val bodyText: String get() = body.decodeToString()
+    constructor(
+        status: HttpStatus = HttpStatus.OK,
+        contentType: String = "text/plain; charset=utf-8",
+        body: ByteArray,
+        headers: HttpHeaders = HttpHeaders.EMPTY,
+    ) : this(status, contentType, ResponseBody.Bytes(body), headers)
+
+    /** In-memory body decoded as UTF-8. Only valid for [ResponseBody.Bytes]. */
+    val bodyText: String
+        get() = when (body) {
+            is ResponseBody.Bytes -> body.bytes.decodeToString()
+            is ResponseBody.FileBody -> error("bodyText is undefined for a file body (${body.path})")
+        }
 
     override fun toString(): String =
-        "HttpResponseComponent(status=$status, contentType=$contentType, ${body.size} body bytes)"
-
-    private companion object {
-        val EMPTY_BODY = ByteArray(0)
-    }
+        "HttpResponseComponent(status=$status, contentType=$contentType, ${body.sizeBytes} body bytes)"
 }

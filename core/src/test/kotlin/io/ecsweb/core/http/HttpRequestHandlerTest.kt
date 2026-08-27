@@ -193,6 +193,47 @@ internal class HttpRequestHandlerTest {
     }
 
     @Test
+    fun `a file body goes out as headers, FileRegion, and last-content when zero-copy`() {
+        val file = java.nio.file.Files.createTempFile("handler-file", ".txt")
+        java.nio.file.Files.writeString(file, "stream me")
+        val respond = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                context.entities.forEach {
+                    context.commands.attach(
+                        it,
+                        HttpResponseComponent(
+                            contentType = "text/plain",
+                            body = ResponseBody.FileBody(file, java.nio.file.Files.size(file)),
+                        ),
+                    )
+                }
+            }
+        }
+        val pipeline = SystemPipeline().apply { register(respond) }
+        val channel = EmbeddedChannel(
+            HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline), zeroCopy = true)
+        )
+
+        try {
+            channel.writeInbound(get("/file"))
+
+            val head = channel.readOutbound<Any>()
+            assertTrue(head is io.netty.handler.codec.http.HttpResponse, "first write must be the header frame")
+            assertEquals(9, HttpUtil.getContentLength(head))
+            val region = channel.readOutbound<Any>()
+            assertTrue(region is io.netty.channel.FileRegion, "zero-copy must emit a FileRegion, got $region")
+            assertEquals(9, region.count())
+            region.release()
+            val last = channel.readOutbound<Any>()
+            assertTrue(last is io.netty.handler.codec.http.LastHttpContent)
+        } finally {
+            java.nio.file.Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
     fun `connection-close request closes the channel after the response`() {
         val channel = channelWith(EchoSystem())
         val request = get("/")

@@ -4,6 +4,11 @@ Self-test questions, grouped by the ADR they come from. Answers are collapsed �
 try to answer out loud before expanding. Ask Claude to "quiz me" for an
 interactive round; results of past rounds are tracked at the bottom.
 
+**Anki:** [docs/anki/ecs-web-quiz.txt](anki/ecs-web-quiz.txt) is the importable
+export — regenerate with `python3 scripts/export-anki.py` after any change here,
+then re-import in Anki with "Update existing notes" (the Q-number field is the
+dedupe key).
+
 ## ADR 0001 — Build JVMs
 
 **Q1.** A Gradle build involves three kinds of JVM. Name them and say which one
@@ -834,6 +839,23 @@ matching metrics' write-often/read-rarely shape. AtomicLong makes every
 increment fight for one cache line.
 </details>
 
+**Q95.** The OBSERVABILITY phase could have been avoided by letting a
+last-in-RESPONSE system peek into the pending command buffers. Give two
+concrete reasons peeking loses to observing the settled world — and the
+principle underneath.
+
+<details><summary>Answer</summary>
+(1) The final response is what survives replaying <em>several</em> per-system
+buffers in order against the world (attach-replaces, last wins) — a peeker
+re-implements <code>apply()</code> as a read-only simulation: duplicated
+commit semantics that can drift. (2) "Later than everything" isn't
+expressible in priority space — <code>ErrorRenderingSystem</code> already
+sits at <code>Int.MAX_VALUE</code>, and ties decay to fragile registration
+order. Principle: systems read the <em>world</em> (settled truth), never
+other systems' pending intentions; buffer privacy is also what makes
+concurrent recording lock-free.
+</details>
+
 **Q83.** Why is `RequestTimingComponent` attached by the processor at spawn
 rather than by a PRE_ROUTING system?
 
@@ -958,6 +980,112 @@ opened a nested comment. Knowing about a footgun doesn't retire it;
 recurring hazards want mechanical guards (lint/convention), not memory.
 </details>
 
+## ADR 0031 — Sealed body & streaming
+
+**Q96.** Why is `ResponseBody` sealed rather than an open interface, given
+that sealed was *wrong* for `System` (Q35)?
+
+<details><summary>Answer</summary>
+Same rule, opposite inputs: sealed = "the module enumerates the cases".
+Systems are the user's extension point (open); body variants are wire
+formats only the transport can implement — and sealing makes a future
+<code>Chunks</code> variant a compile error at every unhandled
+<code>when</code>, the right failure mode.
+</details>
+
+**Q97.** When is sendfile zero-copy legal, and why do TLS and h2 disqualify
+it?
+
+<details><summary>Answer</summary>
+Only when no handler needs to see the bytes — the kernel moves them
+disk→socket directly. TLS must encrypt and h2 must frame the bytes, so they
+have to pass through userspace; those paths read the file in bounded chunks
+instead.
+</details>
+
+**Q98.** The zero-copy flag is wired structurally per pipeline rather than
+detected at write time by looking for an SslHandler. Why?
+
+<details><summary>Answer</summary>
+h2 stream child channels don't contain the SslHandler (it lives on the
+parent connection), so detection would wrongly pick sendfile under h2.
+The initializer <em>knows</em> which path it is building; encode the fact
+where it's known.
+</details>
+
+**Q99.** The v0.5 JMH re-run showed ~5.7 µs/request vs the v0.1 2.2 µs.
+What's the main suspect, and what does the project do about it?
+
+<details><summary>Answer</summary>
+The per-request <code>withTimeout</code> — registering a cancellable timer
+each pass. Response: record it honestly (still noise vs real I/O), note the
+lever (skip wrapping for infinite timeouts), optimize only when measurement
+says it matters (ADR 0017's rule).
+</details>
+
+## ADR 0032 — Conditional requests
+
+**Q100.** Why is the ETag `"size-mtime"` instead of a content hash, and why
+does the mtime comparison truncate to seconds?
+
+<details><summary>Answer</summary>
+Size+mtime comes free from the stat call and changes when the file does
+(nginx's tradeoff; a hash only additionally survives touch-without-change).
+HTTP dates have second granularity, so comparing raw millis would spuriously
+re-send within the same second.
+</details>
+
+**Q101.** A 304 response repeats the ETag header. Why bother, when the client
+clearly already has it?
+
+<details><summary>Answer</summary>
+The 304 refreshes the client's stored validators — spec behavior that keeps
+future revalidations working (and lets a changed validator propagate without
+a full response).
+</details>
+
+## ADR 0033 — Salted generations
+
+**Q102.** Explain the salted-generation guard in one breath: what's XORed
+where, and why does a cross-world handle miss?
+
+<details><summary>Answer</summary>
+Each world XORs a random per-world salt into the generation half of every
+Entity it hands out and XORs it back out on every check. A same-world handle
+round-trips; a foreign handle unsalts into garbage, so alive-set membership
+and lookups miss loudly instead of aliasing.
+</details>
+
+**Q103.** The guard is explicitly *not* a security boundary. What is it, and
+what's the honest failure probability?
+
+<details><summary>Answer</summary>
+A debugging tripwire: it turns a silent cross-request data read into a loud
+miss. Two worlds share a salt with probability 2⁻³² — chosen over an exact
+worldId field because the exact version costs Entity its single-Long
+representation.
+</details>
+
+## ADR 0034 — Per-route error mapping
+
+**Q104.** How does an app give API routes JSON errors and web routes HTML
+errors using zero new framework API?
+
+<details><summary>Answer</summary>
+Routes already attach marker components; a custom renderer is an ordinary
+RESPONSE system filtered on (ErrorComponent + marker) registered at a
+priority above <code>RENDER_LAST</code> — its buffer applies after the
+default's, and attach-replaces makes it win.
+</details>
+
+**Q105.** Why did `RENDER_LAST` change from `Int.MAX_VALUE` to `1_000_000`?
+
+<details><summary>Answer</summary>
+MAX left no headroom: "run after the default" must be expressible, and
+nothing can be later than the maximum. Constants claiming extremes steal
+composition space — leave room above and below.
+</details>
+
 ---
 
 ## Quiz history
@@ -996,3 +1124,23 @@ Result: 3 solid, 2 partial, 3 misses. Both attempted round-1 retests improved.
 **Focus for next round:** coroutines fundamentals (structured concurrency, scopes,
 cancellation — Q12, Q41, Q43), Netty buffer lifecycle (Q40), detekt triage (Q50),
 finish the three-JVM model (Q1). Generations: one more scenario retest to confirm.
+
+### Round 3 — 2026-08-27 (after v0.4)
+
+Result: 1 solid, 5 partial, 1 miss, 1 skip. Coroutines trending up; buffers stuck.
+
+| Topic | Result | Note |
+|---|---|---|
+| Timeout cancelling a phase (0004/0023) | ~ partial↑ | Mechanism now right (siblings cancelled, buffers discarded); the unifying property ("scope doesn't return until children finish; cancellation reaches all") still needs naming |
+| ByteBuf copy-before-async (0013) | ✗ miss ×3 | Restated the rule, not the refcount/pool mechanism. Plan: hands-on break-it exercise next session |
+| Detekt triage (0016) | skip + feedback | **User wants live involvement — future findings get triaged BY the user, three options presented** |
+| Three JVMs (0001) | ~ partial ×3 | Table taught: launcher (free), daemon (daemon-jvm.properties), toolchain (jvmToolchain) |
+| Drain registry (0023) | ~ half | "coroutineScope" → close; precise: SupervisorJob's `job.children` |
+| Dispatchers.IO vs Default (0029) | ~ partial | Knew "IO is special"; taught: sized CPU pool vs elastic blocking pool |
+| Why OBSERVABILITY exists (0025) | ~ partial | Right conclusion, wrong mechanism (said ordering; actually buffer visibility at phase boundaries — Q71's rule) |
+| Traversal layers + uniform 404 (0029) | ✓ solid | Security material consistently strong |
+| Generations across worlds (0007/0012) | ~ split | Within-world model confirmed (round-2 goal met); missed the trap: a fresh world's (index 0, gen 0) can alias a stale cross-world handle — real limitation, now on ROADMAP v0.5 |
+
+**Focus for round 4:** the ByteBuf exercise (hands-on), name the coroutineScope
+property unprompted, JVM table recall, buffer-visibility-not-ordering for
+OBSERVABILITY, drain registry precision.

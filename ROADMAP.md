@@ -95,13 +95,32 @@ The goal: a small REST service is *pleasant*, not just possible.
   above the adapter → [ADR 0030](docs/decisions/0030-http2-alpn.md)
 - BoringSSL still deferred behind benchmarks (ADR 0026/0030).
 
-## v0.5 — Streaming & polish
+## v0.5 — Streaming & polish ✅ (2026-08-27; all four design forks user-decided)
 
-- **Sealed response body** (Text/Bytes/Stream) — ADR 0028's trigger: file
-  streaming via `FileRegion` zero-copy, SSE.
-- **Per-route error mapping** (deferred from v0.2).
-- **Caching headers** for static files (ETag/Last-Modified).
-- **JMH re-run**: price v0.2–v0.4's additions against the 2.6 µs baseline.
+- [x] **Sealed `ResponseBody`** (Bytes/FileBody): zero-copy `FileRegion` on
+  plaintext h1, chunked under TLS/h2; static size cap removed — files never
+  enter system memory → [ADR 0031](docs/decisions/0031-sealed-body-and-streaming.md)
+- [x] **Conditional requests**: ETag (size-mtime) + Last-Modified + 304 flow;
+  first user-triaged detekt finding landed here →
+  [ADR 0032](docs/decisions/0032-conditional-requests.md)
+- [x] **Salted generations**: cross-world stale handles miss loudly
+  (quiz-round-3 finding, closed) →
+  [ADR 0033](docs/decisions/0033-salted-generations.md)
+- [x] **Per-route error mapping**: marker-filtered renderers over
+  `RENDER_LAST` headroom — zero new API →
+  [ADR 0034](docs/decisions/0034-marker-filtered-error-renderers.md)
+- [x] **JMH re-run**: ~5.7 µs/request (was 2.2 µs at v0.1); delta dominated
+  by the per-request `withTimeout` timer — recorded in ADR 0031, lever noted,
+  not optimized (measure-first).
+- SSE moved to v0.6 (user decision — deserves an unhurried coroutines-Flow
+  pass).
+
+## v0.6 — Live responses
+
+- **`Chunks(Flow<ByteArray>)` body variant + SSE helper**: per-event flush,
+  client-disconnect cancellation — the coroutines-Flow deep dive.
+- **Range requests** (`206`, `If-Range`) — FileRegion already supports offsets.
+- **Cache-Control policy** once asset fingerprinting has an opinion.
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
 

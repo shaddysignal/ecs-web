@@ -16,6 +16,56 @@ import kotlin.test.assertNotNull
 internal class HttpsServerE2ETest {
 
     @Test
+    fun `streams a static file over tls (chunked path)`() {
+        @Suppress("DEPRECATION")
+        val cert = SelfSignedCertificate()
+        val root = java.nio.file.Files.createTempDirectory("tls-static")
+        val payload = "y".repeat(100_000)
+        root.resolve("big.txt").toFile().writeText(payload)
+
+        val pipeline = SystemPipeline().apply {
+            register(
+                io.ecsweb.core.http.routing.RouterSystem(
+                    io.ecsweb.core.http.routing.routes {
+                        get("/static/*") { io.ecsweb.core.http.files.StaticFileRequest(it.remainingPath) }
+                    },
+                ),
+            )
+            register(io.ecsweb.core.http.files.StaticFileSystem(root))
+            register(io.ecsweb.core.http.ErrorRenderingSystem())
+        }
+        val server = HttpServer(
+            pipeline,
+            tls = TlsConfig(cert.certificate().toPath(), cert.privateKey().toPath()),
+        )
+        val serverThread = thread(isDaemon = true) { server.start(0) }
+
+        try {
+            var port: Int? = null
+            repeat(100) {
+                port = server.port
+                if (port != null) return@repeat
+                Thread.sleep(50)
+            }
+            assertNotNull(port)
+
+            val connection = URI("https://127.0.0.1:$port/static/big.txt").toURL()
+                .openConnection() as HttpsURLConnection
+            connection.sslSocketFactory = trustAllContext().socketFactory
+            connection.setHostnameVerifier { _, _ -> true }
+            connection.readTimeout = 5_000
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(payload, connection.inputStream.readBytes().decodeToString())
+        } finally {
+            server.close()
+            serverThread.join(5_000)
+            cert.delete()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `serves a request over tls`() {
         // Throwaway self-signed cert; the client below trusts everything —
         // both are test-only shortcuts a production setup must never take.

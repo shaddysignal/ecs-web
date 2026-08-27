@@ -63,6 +63,20 @@ internal class WorldTest {
     }
 
     @Test
+    fun `a handle from another world does not alias (salted generations)`() {
+        val worldA = World()
+        val worldB = World()
+        val fromA = worldA.spawn(Name("a-secret"))
+        val fromB = worldB.spawn(Name("b-data"))
+
+        // Same index in both worlds — without salting this would silently
+        // read world B's component through world A's stale handle.
+        assertEquals(fromA.index, fromB.index)
+        assertFalse(worldB.isAlive(fromA), "cross-world handle must not appear alive")
+        assertNull(worldB.get<Name>(fromA), "cross-world handle must miss, not alias")
+    }
+
+    @Test
     fun `query matches with and without semantics`() {
         val world = World()
         val healthy = world.spawn(Name("healthy"), Health(10))

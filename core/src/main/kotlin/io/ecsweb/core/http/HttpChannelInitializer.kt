@@ -13,6 +13,7 @@ import io.netty.handler.codec.http2.Http2StreamFrameToHttpObjectCodec
 import io.netty.handler.ssl.ApplicationProtocolNames
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler
 import io.netty.handler.ssl.SslContext
+import io.netty.handler.stream.ChunkedWriteHandler
 import kotlinx.coroutines.CoroutineScope
 
 internal class HttpChannelInitializer(
@@ -33,17 +34,25 @@ internal class HttpChannelInitializer(
                 return
             }
         }
-        addHttp1Handlers(pipeline, scope, processor)
+        // Plaintext HTTP/1.1 is the only path where sendfile zero-copy is legal
+        // (no handler needs to transform the bytes) — ADR 0031.
+        addHttp1Handlers(pipeline, scope, processor, zeroCopy = true)
     }
 
     companion object {
         /** Requests with bodies above this are rejected by the aggregator with 413. */
         private const val MAX_CONTENT_LENGTH_BYTES = 512 * 1024
 
-        fun addHttp1Handlers(pipeline: ChannelPipeline, scope: CoroutineScope, processor: RequestProcessor) {
+        fun addHttp1Handlers(
+            pipeline: ChannelPipeline,
+            scope: CoroutineScope,
+            processor: RequestProcessor,
+            zeroCopy: Boolean = false,
+        ) {
             pipeline.addLast("httpServerCodec", HttpServerCodec())
             pipeline.addLast("httpAggregator", HttpObjectAggregator(MAX_CONTENT_LENGTH_BYTES))
-            pipeline.addLast("httpHandler", HttpRequestHandler(scope, processor))
+            pipeline.addLast("chunkedWriter", ChunkedWriteHandler())
+            pipeline.addLast("httpHandler", HttpRequestHandler(scope, processor, zeroCopy))
         }
 
         fun addHttp2StreamHandlers(pipeline: ChannelPipeline, scope: CoroutineScope, processor: RequestProcessor) {
@@ -51,7 +60,8 @@ internal class HttpChannelInitializer(
             // aggregator + handler stack is reused verbatim (ADR 0030).
             pipeline.addLast("h2ToHttp", Http2StreamFrameToHttpObjectCodec(true))
             pipeline.addLast("httpAggregator", HttpObjectAggregator(MAX_CONTENT_LENGTH_BYTES))
-            pipeline.addLast("httpHandler", HttpRequestHandler(scope, processor))
+            pipeline.addLast("chunkedWriter", ChunkedWriteHandler())
+            pipeline.addLast("httpHandler", HttpRequestHandler(scope, processor, zeroCopy = false))
         }
     }
 }

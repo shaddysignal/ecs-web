@@ -29,11 +29,17 @@ value class Entity internal constructor(internal val packed: Long) {
 /**
  * Hands out entity ids, recycling despawned indices with a bumped generation.
  *
+ * [salt] (per-world, random) is XORed into the generation half of every
+ * handed-out id (ADR 0033): a handle leaked across worlds carries the wrong
+ * salt, so its unsalted generation mismatches and every lookup misses loudly
+ * instead of aliasing another request's entity. Probabilistic (2⁻³² false
+ * pass), zero size cost — the Entity stays one packed Long.
+ *
  * Synchronized because isolated systems may reserve ids concurrently through
  * their command buffers (ADR 0011); allocation is rare enough per request that
  * lock contention is irrelevant here.
  */
-internal class EntityAllocator {
+internal class EntityAllocator(private val salt: Int = 0) {
 
     private val generations = ArrayList<Int>()
     private val freeIndices = ArrayDeque<Int>()
@@ -41,10 +47,10 @@ internal class EntityAllocator {
     @Synchronized
     fun allocate(): Entity {
         val recycled = freeIndices.removeFirstOrNull()
-        if (recycled != null) return Entity.of(recycled, generations[recycled])
+        if (recycled != null) return Entity.of(recycled, generations[recycled] xor salt)
 
         generations.add(0)
-        return Entity.of(generations.size - 1, 0)
+        return Entity.of(generations.size - 1, 0 xor salt)
     }
 
     @Synchronized
@@ -56,5 +62,5 @@ internal class EntityAllocator {
 
     @Synchronized
     fun isCurrent(entity: Entity): Boolean =
-        entity.index < generations.size && generations[entity.index] == entity.generation
+        entity.index < generations.size && generations[entity.index] == (entity.generation xor salt)
 }

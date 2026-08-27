@@ -60,6 +60,49 @@ internal class HttpServerE2ETest {
     }
 
     @Test
+    fun `streams a static file over a real socket (zero-copy path)`() {
+        val root = java.nio.file.Files.createTempDirectory("e2e-static")
+        val payload = "x".repeat(100_000) // big enough to exercise real streaming
+        root.resolve("big.txt").toFile().writeText(payload)
+
+        val pipeline = SystemPipeline().apply {
+            register(
+                io.ecsweb.core.http.routing.RouterSystem(
+                    io.ecsweb.core.http.routing.routes {
+                        get("/static/*") { io.ecsweb.core.http.files.StaticFileRequest(it.remainingPath) }
+                    },
+                ),
+            )
+            register(io.ecsweb.core.http.files.StaticFileSystem(root))
+            register(io.ecsweb.core.http.ErrorRenderingSystem())
+        }
+        val server = HttpServer(pipeline)
+        val serverThread = thread(isDaemon = true) { server.start(0) }
+
+        try {
+            var port: Int? = null
+            repeat(100) {
+                port = server.port
+                if (port != null) return@repeat
+                Thread.sleep(50)
+            }
+            assertNotNull(port)
+
+            val connection = URI("http://127.0.0.1:$port/static/big.txt").toURL()
+                .openConnection() as HttpURLConnection
+            connection.readTimeout = 5_000
+
+            assertEquals(200, connection.responseCode)
+            assertEquals("text/plain; charset=utf-8", connection.contentType)
+            assertEquals(payload, connection.inputStream.readBytes().decodeToString())
+        } finally {
+            server.close()
+            serverThread.join(5_000)
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `serves a request end to end over a real socket`() {
         val pipeline = SystemPipeline()
         pipeline.register(EchoSystem())

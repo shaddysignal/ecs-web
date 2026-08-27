@@ -1,16 +1,22 @@
 package io.ecsweb.core.http
 
 import io.netty.buffer.Unpooled
+import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelFutureListener
 import io.netty.channel.ChannelHandlerContext
+import io.netty.channel.DefaultFileRegion
 import io.netty.channel.SimpleChannelInboundHandler
 import io.netty.handler.codec.http.DefaultFullHttpResponse
+import io.netty.handler.codec.http.DefaultHttpResponse
 import io.netty.handler.codec.http.FullHttpRequest
+import io.netty.handler.codec.http.HttpChunkedInput
 import io.netty.handler.codec.http.HttpHeaderNames
+import io.netty.handler.codec.http.HttpResponse
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
-import java.nio.charset.StandardCharsets
+import io.netty.handler.codec.http.LastHttpContent
+import io.netty.handler.stream.ChunkedNioFile
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,10 +29,15 @@ import org.slf4j.LoggerFactory
  * pooled buffer on the event-loop thread, runs the pipeline in [scope] off the
  * event loop, and writes the response back — `writeAndFlush` is thread-safe
  * and marshals to the channel's event loop itself.
+ *
+ * [zeroCopy]: file bodies go out as [DefaultFileRegion] (sendfile) — only
+ * legal on plaintext HTTP/1.1, where no handler needs to see the bytes
+ * (ADR 0031). TLS and h2 stream paths use chunked reads instead.
  */
 internal class HttpRequestHandler(
     private val scope: CoroutineScope,
     private val processor: RequestProcessor,
+    private val zeroCopy: Boolean = false,
 ) : SimpleChannelInboundHandler<FullHttpRequest>() {
 
     override fun channelRead0(ctx: ChannelHandlerContext, msg: FullHttpRequest) {
@@ -64,24 +75,70 @@ internal class HttpRequestHandler(
         keepAlive: Boolean,
         correlationId: String,
     ) {
-        val content = Unpooled.wrappedBuffer(response.body)
+        val lastWrite = when (val body = response.body) {
+            is ResponseBody.Bytes -> writeBytes(ctx, response, body, keepAlive, correlationId)
+            is ResponseBody.FileBody -> writeFile(ctx, response, body, keepAlive, correlationId)
+        }
+        if (!keepAlive) {
+            lastWrite.addListener(ChannelFutureListener.CLOSE)
+        }
+    }
+
+    private fun writeBytes(
+        ctx: ChannelHandlerContext,
+        response: HttpResponseComponent,
+        body: ResponseBody.Bytes,
+        keepAlive: Boolean,
+        correlationId: String,
+    ): ChannelFuture {
+        val nettyResponse = DefaultFullHttpResponse(
+            HttpVersion.HTTP_1_1, nettyStatus(response), Unpooled.wrappedBuffer(body.bytes),
+        )
+        fillHeaders(nettyResponse, response, body.sizeBytes, keepAlive, correlationId)
+        return ctx.writeAndFlush(nettyResponse)
+    }
+
+    private fun writeFile(
+        ctx: ChannelHandlerContext,
+        response: HttpResponseComponent,
+        body: ResponseBody.FileBody,
+        keepAlive: Boolean,
+        correlationId: String,
+    ): ChannelFuture {
+        val nettyResponse = DefaultHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(response))
+        fillHeaders(nettyResponse, response, body.sizeBytes, keepAlive, correlationId)
+        ctx.write(nettyResponse)
+        return if (zeroCopy) {
+            // sendfile: the kernel moves bytes disk→socket, userspace never sees them.
+            ctx.write(DefaultFileRegion(body.path.toFile(), 0, body.sizeBytes))
+            ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
+        } else {
+            // TLS/h2 must transform the bytes, so they go through as chunks;
+            // HttpChunkedInput emits LastHttpContent itself when done.
+            ctx.writeAndFlush(HttpChunkedInput(ChunkedNioFile(body.path.toFile())))
+        }
+    }
+
+    private fun nettyStatus(response: HttpResponseComponent): HttpResponseStatus =
         // The single point where framework status becomes wire status (ADR 0021);
         // valueOf supplies standard reason phrases for known codes.
-        val nettyStatus = HttpResponseStatus.valueOf(response.status.code)
-        val nettyResponse = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, nettyStatus, content)
+        HttpResponseStatus.valueOf(response.status.code)
+
+    private fun fillHeaders(
+        nettyResponse: HttpResponse,
+        response: HttpResponseComponent,
+        contentLength: Long,
+        keepAlive: Boolean,
+        correlationId: String,
+    ) {
         // Component headers first; the framework-owned ones after, so they win.
         for (name in response.headers.names()) {
             nettyResponse.headers().set(name, response.headers.getAll(name))
         }
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
         nettyResponse.headers()[REQUEST_ID_HEADER] = correlationId
-        HttpUtil.setContentLength(nettyResponse, content.readableBytes().toLong())
+        HttpUtil.setContentLength(nettyResponse, contentLength)
         HttpUtil.setKeepAlive(nettyResponse, keepAlive)
-
-        val future = ctx.writeAndFlush(nettyResponse)
-        if (!keepAlive) {
-            future.addListener(ChannelFutureListener.CLOSE)
-        }
     }
 
     override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {

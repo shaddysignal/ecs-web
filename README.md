@@ -67,10 +67,12 @@ upstream or minted), which also tags every log line for that request.
 
 ## Status
 
-v0.4 — the body model grew up: bytes-first responses, static file serving
-(layered path-traversal defense, `GET /static/index.html` in the demo), and
-HTTP/2 via ALPN with http/1.1 fallback — on top of v0.3's metrics/TLS/JSON
-logging and v0.2's DSL, typed bodies, error components, timeouts, and
-draining. Tests from unit to h2-over-TLS level, detekt + CI, JMH baseline
-(~2–3 µs framework overhead per request). See [ROADMAP.md](ROADMAP.md) for
-where this goes and [TODO.md](TODO.md) for the ledger of what's done.
+v0.5 — streaming & polish: sealed `ResponseBody` with true file streaming
+(zero-copy sendfile on plaintext, chunked under TLS/h2), ETag/Last-Modified
+with 304s, per-route error renderers via marker filters, and salted entity
+generations closing a cross-world aliasing hole a quiz round discovered.
+All on top of v0.2–v0.4: route DSL, typed JSON bodies, error components,
+timeouts, draining, metrics, TLS, HTTP/2. 78 tests from unit to h2-over-TLS,
+detekt + CI, JMH-measured overhead (~6 µs/request incl. the deadline timer).
+See [ROADMAP.md](ROADMAP.md) for where this goes and [TODO.md](TODO.md) for
+the ledger of what's done.

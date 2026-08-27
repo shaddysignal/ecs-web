@@ -16,9 +16,10 @@ internal fun testRequest(
     uri: String = "/hello",
     method: HttpMethod = HttpMethod.GET,
     body: String = "",
+    headers: HttpHeaders = HttpHeaders.EMPTY,
 ): HttpRequestComponent {
     val decoder = QueryStringDecoder(uri)
-    return HttpRequestComponent(method, uri, decoder.path(), decoder.parameters(), HttpHeaders.EMPTY, body)
+    return HttpRequestComponent(method, uri, decoder.path(), decoder.parameters(), headers, body)
 }
 
 internal class EchoSystem : System {

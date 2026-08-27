@@ -1,5 +1,6 @@
 package io.ecsweb.core.ecs
 
+import java.util.concurrent.ThreadLocalRandom
 import kotlin.reflect.KClass
 
 /**
@@ -17,7 +18,9 @@ import kotlin.reflect.KClass
 @Suppress("TooManyFunctions")
 class World {
 
-    private val allocator = EntityAllocator()
+    // Random per-world salt: stale handles from other worlds miss instead of
+    // aliasing (ADR 0033 — a hole a quiz round found before production could).
+    private val allocator = EntityAllocator(salt = ThreadLocalRandom.current().nextInt())
     private val alive = LinkedHashSet<Entity>()
     private val storages = HashMap<KClass<out Component>, MutableMap<Entity, Component>>()
 
