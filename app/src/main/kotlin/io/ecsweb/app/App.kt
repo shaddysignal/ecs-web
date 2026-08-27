@@ -6,6 +6,8 @@ import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.ErrorRenderers
 import io.ecsweb.core.http.ErrorRenderingSystem
 import io.ecsweb.core.http.HttpServer
+import io.ecsweb.core.http.cors.CorsPolicy
+import io.ecsweb.core.http.cors.CorsSystem
 import io.ecsweb.core.http.files.StaticFileRequest
 import io.ecsweb.core.http.files.StaticFileSystem
 import io.ecsweb.core.http.render.FormatNegotiationSystem
@@ -44,6 +46,7 @@ fun main() {
 
     val metrics = MetricsRegistry()
     val pipeline = SystemPipeline().apply {
+        register(CorsSystem(CorsPolicy.allowAll())) // demo policy; real apps enumerate origins
         register(FormatNegotiationSystem())
         register(RouterSystem(appRoutes))
         register(GreetingSystem())

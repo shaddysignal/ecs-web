@@ -19,6 +19,10 @@ class HttpHeaders private constructor(
     /** Header names, lowercase (original casing is not significant and not kept). */
     fun names(): Set<String> = byLowerName.keys
 
+    /** Merged headers; on a name collision, [other]'s values win. */
+    operator fun plus(other: HttpHeaders): HttpHeaders =
+        HttpHeaders(byLowerName + other.byLowerName)
+
     override fun toString(): String = byLowerName.toString()
 
     companion object {

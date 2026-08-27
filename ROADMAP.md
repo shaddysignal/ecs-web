@@ -135,12 +135,38 @@ version; SSE moved to v0.7.
   negotiate like every error
 - [x] **XSS discipline**: `htmlEscape` + attack tests on both HTML renderers
 
-## v0.7 — Live responses
+## ⚠ Planning checkpoint (2026-08-27) — resolved by user decision
 
-- **`Chunks(Flow<ByteArray>)` body variant + SSE helper**: per-event flush,
-  client-disconnect cancellation — the coroutines-Flow deep dive.
-- **Range requests** (`206`, `If-Range`) — FileRegion already supports offsets.
-- **Cache-Control policy** once asset fingerprinting has an opinion.
+The gap analysis ([docs/GAPS.md](docs/GAPS.md)) re-prioritized everything:
+v0.7 = protocol correctness, v0.8 = state & sessions, then **another audit —
+this time scenario-driven**: implement realistic user scenarios end-to-end
+to feel where the framework hurts, not just where it's incomplete.
+
+## v0.7 — Protocol correctness ✅ (2026-08-27)
+
+- [x] **Bytes request bodies** + declared-charset decoding →
+  [ADR 0037](docs/decisions/0037-bytes-request-bodies.md)
+- [x] **HEAD** as GET-without-body (router fallback + transport strip) →
+  [ADR 0038](docs/decisions/0038-method-semantics.md)
+- [x] **405 + Allow** (ErrorComponent gained headers); plain OPTIONS → 204 +
+  Allow → [ADR 0038](docs/decisions/0038-method-semantics.md)
+- [x] **CORS**: policy + PRE_ROUTING system + post-pipeline grant merge (so
+  even 404s carry it) → [ADR 0039](docs/decisions/0039-cors.md)
+- [x] **Conformance suite** (`HttpConformanceTest`) + pins for encoded-slash
+  and trailing-slash semantics.
+
+## v0.8 — State & sessions
+
+- **Set-Cookie API** (typed cookie with attributes; multi-header correctness).
+- **Forms**: `application/x-www-form-urlencoded` first; multipart later.
+- **Auth primitives**: principal component, auth-scheme hooks for the
+  AUTHENTICATION phase; session component riding on cookies.
+- Ops sprinkle: `IdleStateHandler` (slowloris), configurable aggregator cap.
+
+## Later (displaced, still wanted)
+
+- SSE/`Chunks(Flow)` streaming; Range requests; Cache-Control policy.
+- Access-log system; `Date` header; `SystemPipeline.validate()`.
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
 

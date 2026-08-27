@@ -1162,6 +1162,69 @@ anything echoing request-derived strings into markup passes through
 <code>htmlEscape</code> — reflected XSS is one unescaped message away.
 </details>
 
+## ADR 0037–0039 — Protocol correctness
+
+**Q113.** The String-request-body bug survived 86 tests. What made it
+embarrassing rather than merely unfortunate, and what's the general lesson?
+
+<details><summary>Answer</summary>
+ADR 0028 had already diagnosed and fixed the identical bug on the
+<em>response</em> side — the reasoning was in the repo, unapplied to the
+mirror case. Lesson: when you fix an asymmetric defect, immediately ask
+where its reflection lives.
+</details>
+
+**Q114.** How is HEAD split between router and transport, and why must
+systems still compute the full response?
+
+<details><summary>Answer</summary>
+The router lets HEAD match GET routes (systems see the truthful method);
+the transport strips the body at write time. The full compute matters
+because HEAD's headers — Content-Length above all — must be exactly what
+the GET would have sent.
+</details>
+
+**Q115.** What two shapes can a routing miss take now, and why did 405 force
+a change to `ErrorComponent`?
+
+<details><summary>Answer</summary>
+No pattern matches → unrouted → 404. A pattern matches but no method →
+<code>ErrorComponent(405)</code>. The change: errors gained a
+<code>headers</code> field, because some errors are defined by their headers
+(405's <code>Allow</code>) and every renderer must carry them regardless of
+format.
+</details>
+
+**Q116.** Why does a disallowed CORS origin get a normal response with no
+CORS headers, rather than a 403?
+
+<details><summary>Answer</summary>
+CORS is browser-enforced: absent headers make the browser block. Erroring
+would break non-browser clients (curl has no origin rules) and confirm the
+policy's shape to probes.
+</details>
+
+**Q117.** Why do CORS grant headers merge in `RequestProcessor` after the
+pipeline, rather than in any system?
+
+<details><summary>Answer</summary>
+They must land on <em>whatever</em> the pipeline produced — error renders
+and 404s included — and the final response is only knowable after RESPONSE's
+buffers apply; OBSERVABILITY is read-only by convention. The processor is
+the transport-adjacent seam that already finalizes responses.
+</details>
+
+**Q118.** What is the conformance suite's job beyond the fixes it shipped
+with?
+
+<details><summary>Answer</summary>
+Probing the spec's negative space — methods not routed, encodings not
+imagined — permanently. Four defect-grade gaps survived 86 happy-path tests
+because every test exercised routes we defined with methods we chose; the
+suite institutionalizes hostile probing so the gap class can't silently
+return.
+</details>
+
 ---
 
 ## Quiz history

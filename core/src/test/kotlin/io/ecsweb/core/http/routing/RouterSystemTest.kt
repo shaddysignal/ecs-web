@@ -70,14 +70,16 @@ internal class RouterSystemTest {
     }
 
     @Test
-    fun `method mismatch is not a match`() = runBlocking {
+    fun `method mismatch on an existing path is 405, not 404`() = runBlocking {
+        // Pre-v0.7 this asserted 404 — the conformance work (ADR 0038) made
+        // the router distinguish "no path" from "path exists, wrong method".
         val processor = processor(
             Route(HttpMethod.POST, "/users/{id}") { UserLookup(it.param("id")!!) },
         )
 
         val response = processor.process(testRequest("/users/42", method = HttpMethod.GET))
 
-        assertEquals(HttpStatus.NOT_FOUND, response.status)
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.status)
     }
 
     @Test

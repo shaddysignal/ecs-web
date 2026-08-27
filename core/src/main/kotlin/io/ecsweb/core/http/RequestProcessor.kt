@@ -1,7 +1,9 @@
 package io.ecsweb.core.http
 
+import io.ecsweb.core.ecs.Entity
 import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.ecs.World
+import io.ecsweb.core.http.cors.CorsHeadersComponent
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.TimeoutCancellationException
@@ -36,11 +38,12 @@ class RequestProcessor(
 
             // No response component after a full pipeline pass is a server-side
             // wiring gap (a router should have attached at least a 404), so 500.
-            world.get<HttpResponseComponent>(entity)
+            val response = world.get<HttpResponseComponent>(entity)
                 ?: HttpResponseComponent(
                     status = HttpStatus.INTERNAL_SERVER_ERROR,
                     body = "No system produced a response for ${request.method} ${request.path}\n",
                 )
+            withCorsHeaders(world, entity, response)
         } catch (e: TimeoutCancellationException) {
             // Catching the *timeout* subtype only: an external cancellation
             // (server shutdown) raises plain CancellationException, which must
@@ -54,6 +57,25 @@ class RequestProcessor(
                 body = "Request timed out\n",
             )
         }
+    }
+
+    /**
+     * CORS grant headers apply to *whatever* the pipeline produced — errors
+     * and 304s included — so they merge here, after the pipeline, where the
+     * final response is known (ADR 0039).
+     */
+    private fun withCorsHeaders(
+        world: World,
+        entity: Entity,
+        response: HttpResponseComponent,
+    ): HttpResponseComponent {
+        val cors = world.get<CorsHeadersComponent>(entity) ?: return response
+        return HttpResponseComponent(
+            status = response.status,
+            contentType = response.contentType,
+            body = response.body,
+            headers = response.headers + cors.headers,
+        )
     }
 
     companion object {

@@ -45,6 +45,8 @@ internal class HttpRequestHandler(
         // releases msg (and its pooled ByteBuf) as soon as this method returns.
         val request = HttpRequestComponent.from(msg)
         val keepAlive = HttpUtil.isKeepAlive(msg)
+        // HEAD gets full pipeline treatment; only the transport strips the body (ADR 0038).
+        val headRequest = request.method == HttpMethod.HEAD
         // Honor an upstream gateway's id; otherwise mint one (ADR 0020).
         val correlationId = msg.headers()[REQUEST_ID_HEADER] ?: UUID.randomUUID().toString()
 
@@ -65,48 +67,47 @@ internal class HttpRequestHandler(
                     body = "Internal Server Error\n",
                 )
             }
-            writeResponse(ctx, response, keepAlive, correlationId)
+            writeResponse(ctx, Exchange(response, keepAlive, correlationId, headRequest))
         }
     }
 
-    private fun writeResponse(
-        ctx: ChannelHandlerContext,
-        response: HttpResponseComponent,
-        keepAlive: Boolean,
-        correlationId: String,
-    ) {
-        val lastWrite = when (val body = response.body) {
-            is ResponseBody.Bytes -> writeBytes(ctx, response, body, keepAlive, correlationId)
-            is ResponseBody.FileBody -> writeFile(ctx, response, body, keepAlive, correlationId)
+    /** Everything about how this exchange must be answered (user-triaged: parameter object). */
+    private data class Exchange(
+        val response: HttpResponseComponent,
+        val keepAlive: Boolean,
+        val correlationId: String,
+        val headRequest: Boolean,
+    )
+
+    private fun writeResponse(ctx: ChannelHandlerContext, exchange: Exchange) {
+        val lastWrite = when (val body = exchange.response.body) {
+            is ResponseBody.Bytes -> writeBytes(ctx, exchange, body)
+            is ResponseBody.FileBody -> writeFile(ctx, exchange, body)
         }
-        if (!keepAlive) {
+        if (!exchange.keepAlive) {
             lastWrite.addListener(ChannelFutureListener.CLOSE)
         }
     }
 
-    private fun writeBytes(
-        ctx: ChannelHandlerContext,
-        response: HttpResponseComponent,
-        body: ResponseBody.Bytes,
-        keepAlive: Boolean,
-        correlationId: String,
-    ): ChannelFuture {
-        val nettyResponse = DefaultFullHttpResponse(
-            HttpVersion.HTTP_1_1, nettyStatus(response), Unpooled.wrappedBuffer(body.bytes),
-        )
-        fillHeaders(nettyResponse, response, body.sizeBytes, keepAlive, correlationId)
+    private fun writeBytes(ctx: ChannelHandlerContext, exchange: Exchange, body: ResponseBody.Bytes): ChannelFuture {
+        // HEAD: identical headers (Content-Length included), no body bytes (ADR 0038).
+        val content = if (exchange.headRequest) Unpooled.EMPTY_BUFFER else Unpooled.wrappedBuffer(body.bytes)
+        val nettyResponse = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange), content)
+        fillHeaders(nettyResponse, exchange, body.sizeBytes)
         return ctx.writeAndFlush(nettyResponse)
     }
 
-    private fun writeFile(
-        ctx: ChannelHandlerContext,
-        response: HttpResponseComponent,
-        body: ResponseBody.FileBody,
-        keepAlive: Boolean,
-        correlationId: String,
-    ): ChannelFuture {
-        val nettyResponse = DefaultHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(response))
-        fillHeaders(nettyResponse, response, body.sizeBytes, keepAlive, correlationId)
+    private fun writeFile(ctx: ChannelHandlerContext, exchange: Exchange, body: ResponseBody.FileBody): ChannelFuture {
+        if (exchange.headRequest) {
+            // Same headers the GET would carry; the file itself is never opened.
+            val headResponse = DefaultFullHttpResponse(
+                HttpVersion.HTTP_1_1, nettyStatus(exchange), Unpooled.EMPTY_BUFFER,
+            )
+            fillHeaders(headResponse, exchange, body.sizeBytes)
+            return ctx.writeAndFlush(headResponse)
+        }
+        val nettyResponse = DefaultHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange))
+        fillHeaders(nettyResponse, exchange, body.sizeBytes)
         ctx.write(nettyResponse)
         return if (zeroCopy) {
             // sendfile: the kernel moves bytes disk→socket, userspace never sees them.
@@ -119,26 +120,21 @@ internal class HttpRequestHandler(
         }
     }
 
-    private fun nettyStatus(response: HttpResponseComponent): HttpResponseStatus =
+    private fun nettyStatus(exchange: Exchange): HttpResponseStatus =
         // The single point where framework status becomes wire status (ADR 0021);
         // valueOf supplies standard reason phrases for known codes.
-        HttpResponseStatus.valueOf(response.status.code)
+        HttpResponseStatus.valueOf(exchange.response.status.code)
 
-    private fun fillHeaders(
-        nettyResponse: HttpResponse,
-        response: HttpResponseComponent,
-        contentLength: Long,
-        keepAlive: Boolean,
-        correlationId: String,
-    ) {
+    private fun fillHeaders(nettyResponse: HttpResponse, exchange: Exchange, contentLength: Long) {
+        val response = exchange.response
         // Component headers first; the framework-owned ones after, so they win.
         for (name in response.headers.names()) {
             nettyResponse.headers().set(name, response.headers.getAll(name))
         }
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
-        nettyResponse.headers()[REQUEST_ID_HEADER] = correlationId
+        nettyResponse.headers()[REQUEST_ID_HEADER] = exchange.correlationId
         HttpUtil.setContentLength(nettyResponse, contentLength)
-        HttpUtil.setKeepAlive(nettyResponse, keepAlive)
+        HttpUtil.setKeepAlive(nettyResponse, exchange.keepAlive)
     }
 
     override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {

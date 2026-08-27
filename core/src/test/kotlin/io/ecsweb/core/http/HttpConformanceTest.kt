@@ -1,0 +1,223 @@
+package io.ecsweb.core.http
+
+import io.ecsweb.core.ecs.EntityFilter
+import io.ecsweb.core.ecs.ExecutionPhase
+import io.ecsweb.core.ecs.System
+import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.http.cors.CorsPolicy
+import io.ecsweb.core.http.cors.CorsSystem
+import io.ecsweb.core.http.routing.NotFoundSystem
+import io.ecsweb.core.http.routing.Route
+import io.ecsweb.core.http.routing.RouterSystem
+import io.ecsweb.core.http.routing.routes
+import io.netty.buffer.Unpooled
+import io.netty.channel.embedded.EmbeddedChannel
+import io.netty.handler.codec.http.DefaultFullHttpRequest
+import io.netty.handler.codec.http.FullHttpResponse
+import io.netty.handler.codec.http.HttpUtil
+import io.netty.handler.codec.http.HttpVersion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Probes the spec's *negative space* — methods we didn't route, encodings we
+ * didn't imagine, requests no happy-path test writes. Exists because four
+ * defect-grade gaps survived 86 conventional tests (docs/GAPS.md).
+ */
+internal class HttpConformanceTest {
+
+    private fun pipeline(withCors: CorsPolicy? = null): SystemPipeline = SystemPipeline().apply {
+        withCors?.let { register(CorsSystem(it)) }
+        register(
+            RouterSystem(
+                routes {
+                    get("/things/{id}") { Marker }
+                    post("/things") { Marker }
+                },
+            ),
+        )
+        register(AnswerSystem())
+        register(ErrorRenderingSystem())
+        register(NotFoundSystem())
+    }
+
+    private object Marker : io.ecsweb.core.ecs.Component
+
+    private class AnswerSystem : System {
+        override val phase = ExecutionPhase.BUSINESS_LOGIC
+        override val priority = 0
+        override val filter = EntityFilter(with = setOf(Marker::class))
+        override suspend fun execute(context: SystemContext) {
+            context.entities.forEach {
+                context.commands.attach(it, HttpResponseComponent(body = "answered"))
+            }
+        }
+    }
+
+    // ---- method semantics (ADR 0038) ----
+
+    @Test
+    fun `HEAD reaches GET routes`() = runBlocking {
+        val response = RequestProcessor(pipeline())
+            .process(testRequest("/things/1", method = HttpMethod.HEAD))
+
+        assertEquals(HttpStatus.OK, response.status, "HEAD must behave as GET (RFC 9110)")
+    }
+
+    @Test
+    fun `HEAD strips the body on the wire but keeps Content-Length`() {
+        val channel = EmbeddedChannel(
+            HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline())),
+        )
+        val request = DefaultFullHttpRequest(
+            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.HEAD, "/things/1",
+        )
+
+        channel.writeInbound(request)
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertEquals(200, response.status().code())
+        assertEquals("answered".length.toLong(), HttpUtil.getContentLength(response))
+        assertEquals(0, response.content().readableBytes(), "HEAD responses carry no body")
+        response.release()
+    }
+
+    @Test
+    fun `wrong method on an existing path is 405 with Allow, not 404`() = runBlocking {
+        val response = RequestProcessor(pipeline())
+            .process(testRequest("/things/1", method = HttpMethod.DELETE))
+
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.status)
+        val allow = assertNotNull(response.headers["allow"], "405 must carry Allow")
+        assertTrue("GET" in allow && "HEAD" in allow && "OPTIONS" in allow, "Allow was: $allow")
+    }
+
+    @Test
+    fun `unknown path stays 404`() = runBlocking {
+        val response = RequestProcessor(pipeline())
+            .process(testRequest("/nowhere", method = HttpMethod.DELETE))
+
+        assertEquals(HttpStatus.NOT_FOUND, response.status)
+    }
+
+    @Test
+    fun `plain OPTIONS answers 204 with Allow`() = runBlocking {
+        val response = RequestProcessor(pipeline())
+            .process(testRequest("/things/1", method = HttpMethod.OPTIONS))
+
+        assertEquals(HttpStatus.NO_CONTENT, response.status)
+        assertNotNull(response.headers["allow"])
+    }
+
+    // ---- CORS (ADR 0039) ----
+
+    @Test
+    fun `preflight from an allowed origin gets the grant`() = runBlocking {
+        val response = RequestProcessor(pipeline(withCors = CorsPolicy(setOf("https://app.example"))))
+            .process(
+                testRequest(
+                    "/things", method = HttpMethod.OPTIONS,
+                    headers = HttpHeaders.of(
+                        "Origin" to "https://app.example",
+                        "Access-Control-Request-Method" to "POST",
+                    ),
+                ),
+            )
+
+        assertEquals(HttpStatus.NO_CONTENT, response.status)
+        assertEquals("https://app.example", response.headers["access-control-allow-origin"])
+        assertTrue("POST" in assertNotNull(response.headers["access-control-allow-methods"]))
+    }
+
+    @Test
+    fun `simple request from an allowed origin carries the grant on its real response`() = runBlocking {
+        val response = RequestProcessor(pipeline(withCors = CorsPolicy.allowAll()))
+            .process(testRequest("/things/1", headers = HttpHeaders.of("Origin" to "https://x.example")))
+
+        assertEquals(HttpStatus.OK, response.status)
+        assertEquals("*", response.headers["access-control-allow-origin"])
+        assertEquals("answered", response.bodyText)
+    }
+
+    @Test
+    fun `disallowed origin gets no CORS headers and no error`() = runBlocking {
+        val response = RequestProcessor(pipeline(withCors = CorsPolicy(setOf("https://app.example"))))
+            .process(testRequest("/things/1", headers = HttpHeaders.of("Origin" to "https://evil.example")))
+
+        assertEquals(HttpStatus.OK, response.status, "the request itself still works")
+        assertNull(response.headers["access-control-allow-origin"], "the browser does the blocking")
+    }
+
+    @Test
+    fun `errors carry the CORS grant too`() = runBlocking {
+        val response = RequestProcessor(pipeline(withCors = CorsPolicy.allowAll()))
+            .process(testRequest("/nowhere", headers = HttpHeaders.of("Origin" to "https://x.example")))
+
+        assertEquals(HttpStatus.NOT_FOUND, response.status)
+        val grant = response.headers["access-control-allow-origin"]
+        assertEquals("*", grant, "a CORS-blind 404 is unreadable to the frontend")
+    }
+
+    @Test
+    fun `credentials with wildcard origin is rejected at construction`() {
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            CorsPolicy(setOf("*"), allowCredentials = true)
+        }
+    }
+
+    // ---- bodies and encodings (ADR 0037) ----
+
+    @Test
+    fun `binary request bodies survive byte-for-byte`() {
+        val payload = byteArrayOf(0, 1, -2, -1, 127, -128)
+        val request = DefaultFullHttpRequest(
+            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.POST, "/things",
+            Unpooled.wrappedBuffer(payload),
+        )
+
+        val component = HttpRequestComponent.from(request)
+
+        assertTrue(payload.contentEquals(component.body), "no charset round-trip on request bytes")
+    }
+
+    @Test
+    fun `bodyText honors the declared charset`() {
+        val latin1Bytes = "café".toByteArray(Charsets.ISO_8859_1)
+        val request = testRequest(
+            "/things", method = HttpMethod.POST,
+            headers = HttpHeaders.of("Content-Type" to "text/plain; charset=iso-8859-1"),
+            body = "",
+        ).let {
+            HttpRequestComponent(it.method, it.uri, it.path, it.queryParams, it.headers, latin1Bytes)
+        }
+
+        assertEquals("café", request.bodyText, "declared charset must drive decoding")
+    }
+
+    // ---- path semantics pinned as contracts (GAPS.md tier 5) ----
+
+    @Test
+    fun `an encoded slash does not match across segments`() = runBlocking {
+        // /things/a%2Fb decodes before segmentation → three segments → no match
+        // on /things/{id}. Pinned: encoded slashes never smuggle extra segments
+        // into a single param.
+        val response = RequestProcessor(pipeline()).process(testRequest("/things/a%2Fb"))
+
+        assertEquals(HttpStatus.NOT_FOUND, response.status)
+    }
+
+    @Test
+    fun `trailing slash is equivalent to no trailing slash`() = runBlocking {
+        val response = RequestProcessor(pipeline()).process(testRequest("/things/7/"))
+
+        assertEquals(HttpStatus.OK, response.status, "empty segments are filtered — documented contract")
+    }
+}

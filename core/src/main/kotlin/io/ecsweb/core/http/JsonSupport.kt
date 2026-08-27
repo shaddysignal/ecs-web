@@ -11,11 +11,11 @@ const val JSON_CONTENT_TYPE: String = "application/json; charset=utf-8"
  * [jsonBodyOrNull] in systems, pairing null with an [ErrorComponent] so the
  * client gets a 400 instead of the pipeline failing with a 500 (ADR 0022).
  */
-inline fun <reified T> HttpRequestComponent.jsonBody(): T = Json.decodeFromString(body)
+inline fun <reified T> HttpRequestComponent.jsonBody(): T = Json.decodeFromString(bodyText)
 
 /** Decodes the request body as [T], or null when the body isn't valid [T]. */
 inline fun <reified T> HttpRequestComponent.jsonBodyOrNull(): T? = try {
-    Json.decodeFromString<T>(body)
+    Json.decodeFromString<T>(bodyText)
 } catch (@Suppress("SwallowedException") e: SerializationException) {
     null // the null IS the signal; the caller decides how to answer the client
 } catch (@Suppress("SwallowedException") e: IllegalArgumentException) {

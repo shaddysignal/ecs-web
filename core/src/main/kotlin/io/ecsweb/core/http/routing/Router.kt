@@ -1,11 +1,13 @@
 package io.ecsweb.core.http.routing
 
 import io.ecsweb.core.ecs.Component
+import io.ecsweb.core.ecs.Entity
 import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.http.ErrorComponent
+import io.ecsweb.core.http.HttpHeaders
 import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpRequestComponent
 import io.ecsweb.core.http.HttpResponseComponent
@@ -20,17 +22,24 @@ import io.ecsweb.core.http.HttpStatus
  * Business systems then declare interest the ECS way: a filter on that type.
  */
 class Route(
-    private val method: HttpMethod,
+    internal val method: HttpMethod,
     pattern: String,
     private val payload: ((RouteMatchComponent) -> Component)? = null,
 ) {
     private val routePattern = RoutePattern(pattern)
 
     internal fun match(method: HttpMethod, path: String): List<Component>? {
-        if (this.method != method) return null
+        // HEAD falls back to GET routes (RFC 9110: HEAD is GET without a
+        // body) — the transport strips the body (ADR 0038). Systems still
+        // see the truthful method on the request component.
+        val methodOk = method == this.method ||
+            (method == HttpMethod.HEAD && this.method == HttpMethod.GET)
+        if (!methodOk) return null
         val match = routePattern.match(path) ?: return null
         return listOfNotNull(match, payload?.invoke(match))
     }
+
+    internal fun pathMatches(path: String): Boolean = routePattern.match(path) != null
 }
 
 /**
@@ -39,6 +48,10 @@ class Route(
  * stays without a [RouteMatchComponent]; answering it is [NotFoundSystem]'s
  * job, which the application registers explicitly — the framework never
  * sneaks systems into the pipeline.
+ *
+ * Method semantics (ADR 0038): a path that exists under *other* methods is
+ * not a 404 — it's 405 with an `Allow` header (as error data, so renderers
+ * negotiate its look); a plain OPTIONS to such a path answers 204 + Allow.
  */
 class RouterSystem(
     private val routes: List<Route>,
@@ -47,15 +60,46 @@ class RouterSystem(
     override val phase = ExecutionPhase.ROUTING
     override val filter = EntityFilter(
         with = setOf(HttpRequestComponent::class),
-        without = setOf(RouteMatchComponent::class),
+        without = setOf(RouteMatchComponent::class, HttpResponseComponent::class),
     )
 
     override suspend fun execute(context: SystemContext) {
         for (entity in context.entities) {
             val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            val components = routes.firstNotNullOfOrNull { it.match(request.method, request.path) }
-            components?.forEach { context.commands.attach(entity, it) }
+            route(context, entity, request)
         }
+    }
+
+    private fun route(context: SystemContext, entity: Entity, request: HttpRequestComponent) {
+        val allowedHere = linkedSetOf<String>()
+        for (candidate in routes) {
+            val components = candidate.match(request.method, request.path)
+            if (components != null) {
+                components.forEach { context.commands.attach(entity, it) }
+                return
+            }
+            if (candidate.pathMatches(request.path)) allowedHere += candidate.method.name
+        }
+        if (allowedHere.isEmpty()) return // truly unrouted — NotFoundSystem's territory
+
+        val allow = allowHeaderValue(allowedHere)
+        val outcome = if (request.method == HttpMethod.OPTIONS) {
+            HttpResponseComponent(status = HttpStatus.NO_CONTENT, headers = HttpHeaders.of("Allow" to allow))
+        } else {
+            ErrorComponent(
+                status = HttpStatus.METHOD_NOT_ALLOWED,
+                message = "${request.method} not allowed for ${request.path} (allowed: $allow)",
+                headers = HttpHeaders.of("Allow" to allow),
+            )
+        }
+        context.commands.attach(entity, outcome)
+    }
+
+    private fun allowHeaderValue(methods: Set<String>): String {
+        val all = LinkedHashSet(methods)
+        if (HttpMethod.GET.name in all) all += HttpMethod.HEAD.name // GET implies HEAD (ADR 0038)
+        all += "OPTIONS"
+        return all.joinToString(", ")
     }
 }
 

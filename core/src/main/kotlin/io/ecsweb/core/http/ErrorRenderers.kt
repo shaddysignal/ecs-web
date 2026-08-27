@@ -1,6 +1,9 @@
 package io.ecsweb.core.http
 
 import io.ecsweb.core.http.render.htmlEscape
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -23,7 +26,12 @@ object ErrorRenderers {
             put("status", error.status.code)
             put("message", error.message)
         }
-        jsonResponse(body, error.status)
+        HttpResponseComponent(
+            status = error.status,
+            contentType = JSON_CONTENT_TYPE,
+            body = Json.encodeToString<JsonObject>(body),
+            headers = error.headers, // e.g. Allow on 405 (ADR 0038)
+        )
     }
 
     val HTML: ErrorRenderer = ErrorRenderer { error ->
@@ -34,6 +42,7 @@ object ErrorRenderers {
             // params) — unescaped they'd be reflected XSS (ADR 0035).
             body = "<!doctype html><html><body><h1>${error.status.code}</h1>" +
                 "<p>${htmlEscape(error.message)}</p></body></html>\n",
+            headers = error.headers,
         )
     }
 }

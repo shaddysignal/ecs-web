@@ -17,4 +17,9 @@ data class ErrorComponent(
     val message: String,
     /** Logged, never rendered — stack traces don't belong in responses. */
     val cause: Throwable? = null,
+    /**
+     * Headers the error's response must carry regardless of renderer —
+     * e.g. `Allow` on a 405 (ADR 0038). Renderers merge these in.
+     */
+    val headers: HttpHeaders = HttpHeaders.EMPTY,
 ) : Component

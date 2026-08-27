@@ -1,9 +1,12 @@
 package io.ecsweb.core.http
 
 import io.ecsweb.core.ecs.Component
+import io.netty.buffer.ByteBufUtil
 import io.netty.handler.codec.http.FullHttpRequest
+import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.QueryStringDecoder
 import io.netty.handler.codec.http.cookie.ServerCookieDecoder
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 
 /**
@@ -11,8 +14,13 @@ import java.nio.charset.StandardCharsets
  * Speaks only framework-own types (ADR 0021) — no transport library leaks.
  * Immutable; systems that derive new facts (route match, auth principal, …)
  * attach *new* components instead of editing this one.
+ *
+ * The body is bytes (ADR 0037, mirroring ADR 0028): request bodies *are*
+ * bytes on the wire — decoding is opt-in via [bodyText], which honors the
+ * request's declared charset. Not a data class: `ByteArray` breaks
+ * structural equality (same reasoning as the response side).
  */
-data class HttpRequestComponent(
+class HttpRequestComponent(
     val method: HttpMethod,
     val uri: String,
     /** URL-decoded path, without the query string. */
@@ -20,8 +28,23 @@ data class HttpRequestComponent(
     /** URL-decoded query parameters; a repeated key keeps all its values. */
     val queryParams: Map<String, List<String>>,
     val headers: HttpHeaders,
-    val body: String,
+    val body: ByteArray,
 ) : Component {
+
+    constructor(
+        method: HttpMethod,
+        uri: String,
+        path: String,
+        queryParams: Map<String, List<String>>,
+        headers: HttpHeaders,
+        body: String,
+    ) : this(method, uri, path, queryParams, headers, body.encodeToByteArray())
+
+    /**
+     * The body decoded as text, honoring the charset the client declared in
+     * `Content-Type` (UTF-8 when absent or unparseable) — ADR 0037.
+     */
+    val bodyText: String by lazy { String(body, declaredCharset()) }
 
     /** First value of [name], or null — the common single-value case. */
     fun queryParam(name: String): String? = queryParams[name]?.firstOrNull()
@@ -41,6 +64,18 @@ data class HttpRequestComponent(
 
     fun cookie(name: String): String? = cookies[name]
 
+    override fun toString(): String =
+        "HttpRequestComponent($method $uri, ${body.size} body bytes)"
+
+    @Suppress("SwallowedException") // an unknown charset falls back, by contract
+    private fun declaredCharset(): Charset = try {
+        headers["content-type"]
+            ?.let { HttpUtil.getCharset(it, StandardCharsets.UTF_8) }
+            ?: StandardCharsets.UTF_8
+    } catch (e: IllegalArgumentException) {
+        StandardCharsets.UTF_8
+    }
+
     internal companion object {
         /**
          * Copies everything out of the Netty request into framework types.
@@ -56,7 +91,7 @@ data class HttpRequestComponent(
                 path = decoder.path(),
                 queryParams = decoder.parameters(),
                 headers = HttpHeaders.fromNetty(request.headers()),
-                body = request.content().toString(StandardCharsets.UTF_8),
+                body = ByteBufUtil.getBytes(request.content()),
             )
         }
     }
