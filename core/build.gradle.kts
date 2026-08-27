@@ -39,6 +39,8 @@ dependencies {
     // Tests are an "application" context (ADR 0015): without a backend slf4j's
     // MDC is a silent no-op, which would make the MDC test meaningless.
     testRuntimeOnly(libs.logback.classic)
+    // Throwaway certs for the TLS end-to-end test (ADR 0026).
+    testRuntimeOnly(libs.bcpkix)
 }
 
 jmh {

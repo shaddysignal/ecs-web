@@ -35,7 +35,7 @@ class RoutePattern(val pattern: String) {
             }
         }
         val remaining = if (hasWildcard) parts.drop(fixed.size).joinToString("/") else ""
-        return RouteMatchComponent(params, remaining)
+        return RouteMatchComponent(pattern, params, remaining)
     }
 
     private companion object {

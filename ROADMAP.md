@@ -65,15 +65,29 @@ The goal: a small REST service is *pleasant*, not just possible.
   the no-new-semantics rule →
   [ADR 0024](docs/decisions/0024-response-headers-and-route-dsl.md)
 
-## v0.3 — Production trimmings
+## v0.3 — Production trimmings ✅ (2026-08-27)
 
-- **TLS** (Netty SslHandler; decide JDK vs BoringSSL — new ADR).
-- **Metrics**: request counts/latencies per route as a POST_PROCESSING
-  system — observability as ordinary systems is the thesis working.
-- **Static file serving** (the `/static/` + `*` wildcard route exists;
-  streaming file regions don't yet).
-- **HTTP/2** — forces the response model to handle streams; sizable ADR.
-- **Structured logging** (JSON encoder; correlation ids already flow).
+- [x] **Metrics as systems**: `MetricsRecordingSystem` in a new
+  `OBSERVABILITY` phase (sees final responses, error renders included);
+  route-template labels (bounded cardinality); LongAdder registry;
+  `/metrics` endpoint — the thesis working →
+  [ADR 0025](docs/decisions/0025-metrics-as-systems.md)
+- [x] **TLS**: `TlsConfig(certChain, key)` PEM pair, JDK provider, eager
+  context build, SslHandler first; BoringSSL deferred behind benchmarks →
+  [ADR 0026](docs/decisions/0026-tls.md)
+- [x] **Structured logging**: `logback-json.xml` profile on logback's
+  built-in JsonEncoder; zero code changes →
+  [ADR 0027](docs/decisions/0027-structured-logging.md)
+- Static files and HTTP/2 → moved to v0.4: both need the response model to
+  grow beyond `body: String` (bytes, then streams) — one redesign, done
+  once, not squeezed in twice.
+
+## v0.4 — The body model grows up
+
+- **Bytes-first response body** (breaking change done deliberately): static
+  file serving with path-traversal defense rides on it.
+- **HTTP/2** (ALPN; revisit BoringSSL with benchmarks — ADR 0026's trigger).
+- **Per-route error mapping** (deferred from v0.2).
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
 

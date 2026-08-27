@@ -806,6 +806,76 @@ serializer is generated, and the lookup fails at runtime with
 SerializationException.
 </details>
 
+## ADR 0025 — Metrics & OBSERVABILITY
+
+**Q80.** Why couldn't a metrics system simply run last in the RESPONSE phase?
+
+<details><summary>Answer</summary>
+Buffered mutations are invisible within their own phase (ADR 0011) — a
+last-moment error render attached by another RESPONSE system hasn't applied
+yet. Observation after the final deciding phase required a new phase whose
+entry barrier applies RESPONSE's buffers: OBSERVABILITY.
+</details>
+
+**Q81.** Metrics label by `/users/{id}`, never `/users/42` — and unmatched
+requests share one `(unmatched)` label. What failure do both rules prevent?
+
+<details><summary>Answer</summary>
+Cardinality explosion: one series per distinct raw path grows without bound
+(and 404 paths are attacker-controlled). Templates keep the label set as
+small as the route table.
+</details>
+
+**Q82.** Why `LongAdder` for the counters instead of `AtomicLong`?
+
+<details><summary>Answer</summary>
+Under write contention LongAdder shards across cells and sums only on read —
+matching metrics' write-often/read-rarely shape. AtomicLong makes every
+increment fight for one cache line.
+</details>
+
+**Q83.** Why is `RequestTimingComponent` attached by the processor at spawn
+rather than by a PRE_ROUTING system?
+
+<details><summary>Answer</summary>
+Arrival time is a transport <em>fact</em> about the request (like its URI),
+not behavior — and a PRE_ROUTING system's attach would be buffered and
+invisible until the next phase anyway. Facts are provisioned at spawn;
+behavior lives in systems.
+</details>
+
+## ADR 0026 — TLS
+
+**Q84.** Why is the `SslContext` built eagerly in the constructor, and why
+does the `SslHandler` go first in the channel pipeline?
+
+<details><summary>Answer</summary>
+Eager build: bad key material should fail at startup, not on the first
+connection. First in pipeline: TLS decrypts everything after it — the HTTP
+codec must see plaintext.
+</details>
+
+**Q85.** Native transports were bundled (ADR 0006) but BoringSSL was declined
+(ADR 0026). What distinguishes the two calls?
+
+<details><summary>Answer</summary>
+Cost/benefit under the measure-first rule: native epoll was nearly free
+(runtimeOnly jars, graceful NIO fallback); tcnative adds per-platform
+natives plus behavioral differences (ciphers, ALPN) — real surface for an
+unmeasured win. Same principle, opposite outcomes.
+</details>
+
+## ADR 0027 — Structured logging
+
+**Q86.** Structured logging shipped without touching `core`. What two earlier
+investments made that possible?
+
+<details><summary>Answer</summary>
+ADR 0015 (core logs to the slf4j facade; the app owns the backend/config)
+and ADR 0020 (correlation ids flow via MDC, which logback's JsonEncoder
+includes automatically). JSON-vs-pattern became a pure config profile.
+</details>
+
 ---
 
 ## Quiz history

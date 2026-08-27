@@ -34,6 +34,7 @@ internal class RoutePatternTest {
         assertEquals("42", match.param("id"))
         assertEquals("7", match.param("orderId"))
         assertEquals("", match.remainingPath)
+        assertEquals("/users/{id}/orders/{orderId}", match.pattern, "match must carry the template")
     }
 
     @Test

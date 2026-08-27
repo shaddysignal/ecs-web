@@ -67,9 +67,10 @@ upstream or minted), which also tags every log line for that request.
 
 ## Status
 
-v0.2 — ergonomics complete on top of the v0.1 skeleton: route DSL with
-groups, typed JSON request bodies, error components (client mistakes → 4xx,
-never stack traces), request timeouts, and graceful shutdown draining. Tests
-from unit to socket level, detekt + CI, JMH baseline (~2–3 µs framework
-overhead per request). See [ROADMAP.md](ROADMAP.md) for where this goes and
-[TODO.md](TODO.md) for the ledger of what's done.
+v0.3 — production trimmings: per-route metrics as ordinary systems (a new
+`OBSERVABILITY` phase; `GET /metrics`), TLS (`TlsConfig` with PEM files),
+and a structured-logging profile (`logback-json.xml`) — on top of v0.2's
+route DSL, typed JSON bodies, error components, timeouts, and graceful
+draining. Tests from unit to TLS-socket level, detekt + CI, JMH baseline
+(~2–3 µs framework overhead per request). See [ROADMAP.md](ROADMAP.md) for
+where this goes and [TODO.md](TODO.md) for the ledger of what's done.

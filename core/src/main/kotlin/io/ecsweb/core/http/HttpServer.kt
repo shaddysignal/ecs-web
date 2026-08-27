@@ -7,6 +7,7 @@ import io.netty.channel.Channel
 import io.netty.channel.ChannelOption
 import io.netty.handler.logging.LogLevel
 import io.netty.handler.logging.LoggingHandler
+import io.netty.handler.ssl.SslContextBuilder
 import java.net.InetSocketAddress
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -37,9 +38,16 @@ class HttpServer(
     pipeline: SystemPipeline,
     requestTimeout: Duration = RequestProcessor.DEFAULT_TIMEOUT,
     private val drainTimeout: Duration = DEFAULT_DRAIN_TIMEOUT,
+    tls: TlsConfig? = null,
 ) : AutoCloseable {
 
     private val processor = RequestProcessor(pipeline, requestTimeout)
+
+    // Built eagerly so bad key material fails at construction, not first
+    // connection. JDK TLS provider — see ADR 0026 for the BoringSSL trade-off.
+    private val sslContext = tls?.let {
+        SslContextBuilder.forServer(it.certificateChain.toFile(), it.privateKey.toFile()).build()
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val transport = TransportProvider.produce()
     private val parentGroup = transport.newParentGroup()
@@ -62,13 +70,18 @@ class HttpServer(
                 // Wire-level event log; DEBUG so production INFO stays quiet.
                 .handler(LoggingHandler(LogLevel.DEBUG))
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
-                .childHandler(HttpChannelInitializer(scope, processor))
+                .childHandler(HttpChannelInitializer(scope, processor, sslContext))
 
             val channel = bootstrap.bind(requestedPort).sync().channel()
             serverChannel = channel
             val boundPort = (channel.localAddress() as InetSocketAddress).port
             port = boundPort
-            logger.info("Listening on port {} ({} transport)", boundPort, transport::class.simpleName)
+            logger.info(
+                "Listening on port {} ({} transport, {})",
+                boundPort,
+                transport::class.simpleName,
+                if (sslContext != null) "https" else "http",
+            )
 
             channel.closeFuture().sync()
         } finally {

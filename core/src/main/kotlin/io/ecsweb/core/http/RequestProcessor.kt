@@ -24,9 +24,12 @@ class RequestProcessor(
 
     suspend fun process(request: HttpRequestComponent, correlationId: String? = null): HttpResponseComponent {
         val world = World()
+        // Arrival time is a transport *fact* about the request, like its URI —
+        // provisioning it here isn't behavior sneaking out of systems (ADR 0025).
+        val timing = RequestTimingComponent(startNanos = System.nanoTime())
         val entity = correlationId
-            ?.let { world.spawn(request, CorrelationIdComponent(it)) }
-            ?: world.spawn(request)
+            ?.let { world.spawn(request, timing, CorrelationIdComponent(it)) }
+            ?: world.spawn(request, timing)
 
         return try {
             withTimeout(requestTimeout) { pipeline.execute(world) }

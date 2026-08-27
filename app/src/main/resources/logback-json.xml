@@ -1,0 +1,17 @@
+<!--
+  Structured (JSON) logging profile (ADR 0027). Activate with:
+    java -Dlogback.configurationFile=logback-json.xml ...
+  or JAVA_OPTS on :app:run. Uses logback's built-in JsonEncoder — no extra
+  dependency; MDC (requestId) is included in every event automatically.
+-->
+<configuration>
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.classic.encoder.JsonEncoder"/>
+    </appender>
+
+    <logger name="io.netty" level="INFO"/>
+
+    <root level="INFO">
+        <appender-ref ref="STDOUT"/>
+    </root>
+</configuration>

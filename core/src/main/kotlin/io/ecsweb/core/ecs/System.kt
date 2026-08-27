@@ -69,7 +69,16 @@ enum class ExecutionPhase {
     BUSINESS_LOGIC,
     DATABASE,
     POST_PROCESSING,
-    RESPONSE
+    RESPONSE,
+
+    /**
+     * Observation only (metrics, audit, tracing). RESPONSE's command buffers
+     * apply at the RESPONSE→OBSERVABILITY barrier, so systems here see the
+     * *final* response — including one rendered last-moment by
+     * ErrorRenderingSystem (ADR 0025). By convention systems here read and
+     * record; they don't attach response components.
+     */
+    OBSERVABILITY
 }
 
 class SystemPipeline {

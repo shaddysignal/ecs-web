@@ -8,6 +8,11 @@ import io.ecsweb.core.ecs.Component
  * absence.
  */
 data class RouteMatchComponent(
+    /**
+     * The route's *template* (`/users/{id}`), not the concrete path. This is
+     * what metrics label by — raw paths are unbounded-cardinality (ADR 0025).
+     */
+    val pattern: String,
     /** Captured `{name}` segments, URL-path-decoded by the earlier request parse. */
     val pathParams: Map<String, String>,
     /** What a trailing `*` wildcard matched; empty for exact patterns. */

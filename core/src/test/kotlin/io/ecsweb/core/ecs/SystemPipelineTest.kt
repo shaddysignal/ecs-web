@@ -111,6 +111,22 @@ internal class SystemPipelineTest {
     }
 
     @Test
+    fun `observability sees buffers applied by the response phase`() = runBlocking {
+        val pipeline = SystemPipeline()
+        val markerFilter = EntityFilter(with = setOf(Marker::class))
+        var observed = -1
+
+        pipeline.register(TestSystem(ExecutionPhase.RESPONSE) { it.commands.spawn(Marker()) })
+        pipeline.register(TestSystem(ExecutionPhase.OBSERVABILITY, filter = markerFilter) {
+            observed = it.entities.size
+        })
+
+        pipeline.execute(World())
+
+        assertEquals(1, observed, "RESPONSE buffers must be applied before OBSERVABILITY runs")
+    }
+
+    @Test
     fun `systems receive only entities matching their filter`() = runBlocking {
         val world = World()
         val marked = world.spawn(Marker())
