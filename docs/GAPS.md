@@ -6,6 +6,13 @@ forms) → ADR 0041. Tier 3 (slowloris, body cap) → ADR 0043. Tier 4
 (auth/sessions) → ADR 0042. Remaining open: multipart, jsonBody content-type
 check, access log, Date header, `SystemPipeline.validate()` — see ROADMAP.
 
+**Netty survey addendum (ADR 0044):** two new defect-grade items found —
+(19) If-Modified-Since parses only RFC-1123 dates (RFC 9110 requires RFC 850
++ asctime too; Netty's `DateFormatter` fixes it), and (20) malformed requests
+carry a failed `decoderResult()` we never check — garbage may be processed
+as parsed. Both queued ahead of feature adoptions; adoption itself deferred
+behind the scenario audit (user decision).
+
 **Date:** 2026-08-27, after v0.6. A deliberate pause: what's missing, what
 quietly fell off lists, and what was never on any list. Live-probed where
 possible (evidence noted). Feeds version planning; severity is a judgment,

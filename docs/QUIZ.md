@@ -1326,6 +1326,39 @@ deadline (10s) — pipeline work per request; drain bound (15s) — shutdown
 completeness. They compose because each scope strictly contains the next.
 </details>
 
+## ADR 0044 — The Netty survey
+
+**Q129.** The survey found a shipped bug in our conditional-request code
+without running anything. What is it, and what found it?
+
+<details><summary>Answer</summary>
+If-Modified-Since parsing uses java.time's RFC-1123 parser, but RFC 9110
+requires also accepting RFC 850 and asctime dates — legacy formats silently
+fail and the file re-sends. Found by reading the dependency's API surface
+(Netty's <code>DateFormatter</code> handles all three): auditing what your
+platform provides is a bug-finding technique.
+</details>
+
+**Q130.** Malformed HTTP requests may currently be processed as if they
+parsed. How, and what's the fix?
+
+<details><summary>Answer</summary>
+<code>HttpServerCodec</code> doesn't drop undecodable requests — it forwards
+them with a failed <code>decoderResult()</code> attached, which our handler
+never checks. Fix: check the result, answer 400, pin in the conformance
+suite.
+</details>
+
+**Q131.** Netty ships a complete `CorsHandler`. Why does our hand-rolled
+`CorsSystem` survive the lean-on-Netty rule?
+
+<details><summary>Answer</summary>
+It's a channel handler: preflights would short-circuit <em>before</em> the
+pipeline — invisible to metrics, correlation ids, and future per-route
+policy components. The never-hand-roll rule targets wire formats and
+parsers; CORS is <em>policy</em>, and policy belongs in the pipeline.
+</details>
+
 ---
 
 ## Quiz history
