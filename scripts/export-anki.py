@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Export docs/QUIZ.md to an Anki-importable text file.
+"""Export docs/QUIZ.md to the Anki-importable file docs/QUIZ.anki.txt.
 
 Run from the repo root after any QUIZ.md change:
 
     python3 scripts/export-anki.py
 
-Output: docs/anki/ecs-web-quiz.txt — import into Anki via File > Import,
-which picks up the #separator/#html/#tags headers automatically. The first
-field (Q-number + question) is the dedupe key: re-importing with
-"Update existing notes" refreshes answers without duplicating cards.
+The format matches the user's original hand export so existing Anki cards
+update in place instead of duplicating:
+  - guid column 1: stable "ecsweb-quiz-qN" per question — Anki's dedupe key,
+    preserves scheduling across re-imports
+  - #deck header targets the "ecs-web" deck
+  - front carries a small gray section line above the question
+  - tags: "ecs-web ADR-NNNN"
+Import via File > Import with "Update existing notes".
 """
 import re
 import sys
@@ -16,7 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 QUIZ = REPO_ROOT / "docs" / "QUIZ.md"
-OUT = REPO_ROOT / "docs" / "anki" / "ecs-web-quiz.txt"
+OUT = REPO_ROOT / "docs" / "QUIZ.anki.txt"
 
 QUESTION_RE = re.compile(r"^\*\*Q(\d+)\.\*\*\s*(.*)")
 SECTION_RE = re.compile(r"^## (.+)")
@@ -59,15 +63,14 @@ def parse(lines):
 
 def main():
     cards = parse(QUIZ.read_text().splitlines())
-    OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w") as f:
-        f.write("#separator:tab\n#html:true\n#tags column:3\n")
-        for num, section, question, answer in cards:
+        f.write("#separator:tab\n#html:true\n#deck:ecs-web\n#guid column:1\n#tags column:4\n")
+        for num, section, question, answer in sorted(cards):
             tag_match = ADR_TAG_RE.search(section)
-            tags = f"ecs-web adr-{tag_match.group(1)}" if tag_match else "ecs-web"
-            front = f"<b>Q{num}.</b> {md_to_html(question)}<br><br><i>{md_to_html(section)}</i>"
-            back = md_to_html(answer)
-            f.write(f"{front}\t{back}\t{tags}\n")
+            tags = f"ecs-web ADR-{tag_match.group(1)}" if tag_match else "ecs-web"
+            front = (f'<div style="font-size:80%;color:gray">{md_to_html(section)}</div><br>'
+                     f"{md_to_html(question)}")
+            f.write(f"ecsweb-quiz-q{num}\t{front}\t{md_to_html(answer)}\t{tags}\n")
     print(f"Exported {len(cards)} cards to {OUT.relative_to(REPO_ROOT)}")
     if not cards:
         sys.exit(1)

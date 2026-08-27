@@ -4,10 +4,11 @@ Self-test questions, grouped by the ADR they come from. Answers are collapsed �
 try to answer out loud before expanding. Ask Claude to "quiz me" for an
 interactive round; results of past rounds are tracked at the bottom.
 
-**Anki:** [docs/anki/ecs-web-quiz.txt](anki/ecs-web-quiz.txt) is the importable
-export — regenerate with `python3 scripts/export-anki.py` after any change here,
-then re-import in Anki with "Update existing notes" (the Q-number field is the
-dedupe key).
+**Anki:** [docs/QUIZ.anki.txt](QUIZ.anki.txt) is the importable export
+(format matches the original hand export — stable `ecsweb-quiz-qN` guids, so
+scheduling survives re-imports). Regenerate with
+`python3 scripts/export-anki.py` after any change here, then re-import in
+Anki with "Update existing notes".
 
 ## ADR 0001 — Build JVMs
 
