@@ -163,10 +163,28 @@ to feel where the framework hurts, not just where it's incomplete.
   AUTHENTICATION phase; session component riding on cookies.
 - Ops sprinkle: `IdleStateHandler` (slowloris), configurable aggregator cap.
 
+## Scenario audit ✅ (2026-08-27) → [docs/AUDIT-SCENARIOS.md](docs/AUDIT-SCENARIOS.md)
+
+Three live probe apps under `examples/` (todo-api + SQLite, html-site,
+webhook-relay). Top pain, ranked: P1 pipeline-wiring liturgy (preset +
+validate() wanted), P2 background work has no story, P3 DATABASE phase is
+ceremony without batching (utility helper wanted instead), P4 typed path
+params, P5 HTML ergonomics. Also: what went right — HMAC-over-raw-bytes,
+error-as-data, and forms/redirect held up with zero fights.
+
+## v0.9 — proposed from the audit (pending user decision)
+
+1. Pipeline preset + `SystemPipeline.validate()` (P1)
+2. Background-work primitive tied to server lifecycle (P2 — design fork)
+3. Typed path params; redirect/html helpers (P4/P5)
+4. `blockingIo`/DB guidance (P3); DateFormatter + decoderResult defect
+   fixes (ADR 0044)
+
 ## Later (displaced, still wanted)
 
 - SSE/`Chunks(Flow)` streaming; Range requests; Cache-Control policy.
-- Access-log system; `Date` header; `SystemPipeline.validate()`.
+- Access-log system; `Date` header; multipart/compression (ADR 0044 Tier A,
+  unconfirmed by scenarios so still queued).
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
 

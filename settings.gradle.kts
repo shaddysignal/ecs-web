@@ -18,5 +18,10 @@ plugins {
 
 include(":app")
 include(":core")
+// Scenario-audit probes (docs/AUDIT-SCENARIOS.md) — deliberately built like
+// a stranger would build them, to surface friction.
+include(":examples:todo-api")
+include(":examples:html-site")
+include(":examples:webhook-relay")
 
 rootProject.name = "ecs-web"

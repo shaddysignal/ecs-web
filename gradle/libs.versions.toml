@@ -11,6 +11,7 @@ slf4j = "2.0.17"
 logback = "1.5.18"
 detekt = "1.23.8"
 bouncycastle = "1.80"
+sqlite = "3.47.1.0"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -20,6 +21,8 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 # Test-only: Netty's SelfSignedCertificate needs it to mint throwaway certs (ADR 0026).
 bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+# Scenario audit only: the todo-api example's embedded database.
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 kotlinxCoroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
 # Bridges coroutine context and slf4j's thread-local MDC (ADR 0020).
 kotlinxCoroutinesSlf4j = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-slf4j", version.ref = "kotlinxCoroutines" }

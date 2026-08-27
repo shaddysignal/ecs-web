@@ -1359,6 +1359,40 @@ policy components. The never-hand-roll rule targets wire formats and
 parsers; CORS is <em>policy</em>, and policy belongs in the pipeline.
 </details>
 
+## Scenario audit
+
+**Q132.** The two audits used different methods and found different things.
+Characterize each.
+
+<details><summary>Answer</summary>
+GAPS.md swept for what's <em>missing</em> (checklist + live probes of the
+spec's negative space); the scenario audit built three real apps to find
+what's <em>painful despite existing</em> — wiring liturgy, absent background
+story, ceremony without value. Absence audits and friction audits surface
+disjoint findings; a framework needs both.
+</details>
+
+**Q133.** The DATABASE phase turned out to be "aspiration, not utility."
+What's the honest diagnosis and the interim fix?
+
+<details><summary>Answer</summary>
+Its payoff is cross-request batching — impossible under world-per-request
+(ADR 0012's parked ambition), so the phase split is ~2× code for zero
+present benefit, while real DB pain (connections, transactions,
+Dispatchers.IO wrapping) goes unaddressed. Interim: a blocking-IO/repository
+utility; the phase earns its keep only with the v1.0 scheduler.
+</details>
+
+**Q134.** Why is hand-rolled background work in the webhook relay invisible
+to graceful shutdown?
+
+<details><summary>Answer</summary>
+Drain joins the <em>server scope's</em> SupervisorJob children — request
+coroutines. An app-owned scope is a different tree: close() drains requests,
+then the shutdown hook cancels workers mid-job. Fixing it means a
+framework-owned executor whose lifecycle the server drains too.
+</details>
+
 ---
 
 ## Quiz history
