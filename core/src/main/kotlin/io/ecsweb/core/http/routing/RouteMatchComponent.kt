@@ -20,4 +20,9 @@ data class RouteMatchComponent(
 ) : Component {
 
     fun param(name: String): String? = pathParams[name]
+
+    /** Typed access (audit P4): null for absent *or* non-numeric params — callers 404. */
+    fun long(name: String): Long? = pathParams[name]?.toLongOrNull()
+
+    fun int(name: String): Int? = pathParams[name]?.toIntOrNull()
 }

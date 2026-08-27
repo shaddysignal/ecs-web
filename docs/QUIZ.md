@@ -1393,6 +1393,57 @@ then the shutdown hook cancels workers mid-job. Fixing it means a
 framework-owned executor whose lifecycle the server drains too.
 </details>
 
+## ADR 0045–0047 — v0.9: preset, workers, fixes
+
+**Q135.** How does `standardPipeline` reconcile "defaults included" with
+"targeted overrides", and what makes a removal different from a mistake?
+
+<details><summary>Answer</summary>
+Defaults live in named slots; <code>replace(slot, system)</code> swaps one,
+<code>replace(slot, null)</code> removes one — both land in the
+<code>PipelineReport</code>. A deliberate removal downgrades its validation
+problem to a note (ADR 0040's rule applied to wiring); an override of a
+slot the config never enabled stays a build-refusing problem.
+</details>
+
+**Q136.** Why is `trySubmit` non-suspending with a boolean result rather than
+a suspending `submit`?
+
+<details><summary>Answer</summary>
+A system suspended on a full queue holds its pipeline phase hostage —
+backpressure must surface as a decision (503-and-retry, drop, degrade), not
+as invisible blocking. False = full-or-closed; the caller chooses.
+</details>
+
+**Q137.** `BackgroundWorkers.close()` drains without any hand-written
+bookkeeping. What language semantics do the work?
+
+<details><summary>Answer</summary>
+A closed Kotlin <code>Channel</code> still delivers its buffered items —
+<code>for (job in queue)</code> finishes the backlog then completes. Close =
+stop intake; the workers' natural loop end is the drain; a bounded join +
+cancel handles stragglers (ADR 0023's shape, third appearance).
+</details>
+
+**Q138.** How does `workers.use { server.use { … } }` close the audit's
+"background work is invisible to drain" hole without coupling the two?
+
+<details><summary>Answer</summary>
+Ordering: use-blocks close inside-out, so the server drains requests first
+(nothing new can enqueue), then workers drain their queue. Lifecycle
+composition replaces lifecycle entanglement.
+</details>
+
+**Q139.** What did `return@repeat` do in the workers test, and what did it
+teach?
+
+<details><summary>Answer</summary>
+It <em>continues</em> the current iteration — it does not break the loop —
+so the "stop on success" poll kept submitting and overwrote its success.
+Kotlin's labeled returns exit the <em>lambda</em>, not the construct; polls
+want a <code>while</code>.
+</details>
+
 ---
 
 ## Quiz history

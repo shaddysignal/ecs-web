@@ -6,18 +6,14 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
-import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.http.ErrorComponent
-import io.ecsweb.core.http.ErrorRenderingSystem
+import io.ecsweb.core.http.preset.standardPipeline
 import io.ecsweb.core.http.HttpRequestComponent
 import io.ecsweb.core.http.HttpServer
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.jsonBodyOrNull
 import io.ecsweb.core.http.jsonResponse
-import io.ecsweb.core.http.routing.NotFoundSystem
 import io.ecsweb.core.http.routing.RouteMatchComponent
-import io.ecsweb.core.http.routing.RouterSystem
-import io.ecsweb.core.http.routing.routes
 import kotlinx.serialization.Serializable
 
 // Route payloads.
@@ -36,10 +32,9 @@ data class CreateTodoBody(val title: String)
 @Serializable
 data class PatchTodoBody(val done: Boolean)
 
-// Audit note (F-T4): every id-taking endpoint repeats this parse-or-404
-// dance; the framework has no typed path params.
+// v0.9: typed params landed (was audit note F-T4) — one accessor, no parse dance.
 private fun SystemContext.todoId(entity: Entity): Long? =
-    world.get<RouteMatchComponent>(entity)?.param("id")?.toLongOrNull()
+    world.get<RouteMatchComponent>(entity)?.long("id")
 
 /** The "proper" split: DATABASE loads, RESPONSE renders (audit note F-T2). */
 class ListTodosSystem(private val repo: TodoRepository) : System {
@@ -148,28 +143,24 @@ private const val PORT = 8081
 
 fun main() {
     val repo = TodoRepository()
-    // Audit note (F-T1): this wiring block is repeated, order-sensitive
-    // boilerplate in every app — there is no pipeline preset.
-    val pipeline = SystemPipeline().apply {
-        register(
-            RouterSystem(
-                routes {
-                    get("/todos") { ListTodos }
-                    post("/todos") { CreateTodo }
-                    get("/todos/{id}") { GetTodo }
-                    patch("/todos/{id}") { PatchTodo }
-                    delete("/todos/{id}") { DeleteTodo }
-                },
-            ),
+    // v0.9: the wiring liturgy (was audit note F-T1) became a preset —
+    // defaults included and validated; only this app's own systems remain.
+    val pipeline = standardPipeline {
+        routes {
+            get("/todos") { ListTodos }
+            post("/todos") { CreateTodo }
+            get("/todos/{id}") { GetTodo }
+            patch("/todos/{id}") { PatchTodo }
+            delete("/todos/{id}") { DeleteTodo }
+        }
+        systems(
+            ListTodosSystem(repo),
+            CreateTodoSystem(repo),
+            GetTodoSystem(repo),
+            PatchTodoSystem(repo),
+            DeleteTodoSystem(repo),
+            TodosRenderer(),
         )
-        register(ListTodosSystem(repo))
-        register(CreateTodoSystem(repo))
-        register(GetTodoSystem(repo))
-        register(PatchTodoSystem(repo))
-        register(DeleteTodoSystem(repo))
-        register(TodosRenderer())
-        register(ErrorRenderingSystem())
-        register(NotFoundSystem())
     }
 
     repo.use {

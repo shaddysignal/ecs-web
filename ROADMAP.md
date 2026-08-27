@@ -172,13 +172,21 @@ ceremony without batching (utility helper wanted instead), P4 typed path
 params, P5 HTML ergonomics. Also: what went right — HMAC-over-raw-bytes,
 error-as-data, and forms/redirect held up with zero fights.
 
-## v0.9 — proposed from the audit (pending user decision)
+## v0.9 — audit remedies ✅ (2026-08-28; preset design user-specified)
 
-1. Pipeline preset + `SystemPipeline.validate()` (P1)
-2. Background-work primitive tied to server lifecycle (P2 — design fork)
-3. Typed path params; redirect/html helpers (P4/P5)
-4. `blockingIo`/DB guidance (P3); DateFormatter + decoderResult defect
-   fixes (ADR 0044)
+1. [x] `standardPipeline { }`: named slots, targeted `replace()`/removal,
+   validating build with report + debug image; standalone
+   `validateHttpPipeline` → [ADR 0045](docs/decisions/0045-standard-pipeline.md)
+2. [x] `BackgroundWorkers`: bounded queue, drain-on-close, composable
+   lifecycle (`workers.use { server.use { } }`) →
+   [ADR 0046](docs/decisions/0046-background-workers.md)
+3. [x] Typed path params (`long`/`int`), `redirect()`, `htmlResponse()`,
+   `blockingIo { }` → [ADR 0047](docs/decisions/0047-audit-fixes.md)
+4. [x] ADR 0044 defects fixed: DateFormatter (RFC 850/asctime dates honored,
+   `Date` header added), decoderResult → 400 →
+   [ADR 0047](docs/decisions/0047-audit-fixes.md)
+5. All three example apps rewritten onto the preset — the wiring liturgy is
+   gone from every `main()`.
 
 ## Later (displaced, still wanted)
 

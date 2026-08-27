@@ -87,6 +87,23 @@ internal class StaticFileSystemTest {
     }
 
     @Test
+    fun `legacy rfc-850 if-modified-since dates are honored (ADR 0047)`() = runBlocking {
+        root.resolve("a.txt").writeText("hello")
+        val mtime = java.nio.file.Files.getLastModifiedTime(root.resolve("a.txt")).toMillis()
+        // RFC 850 format ("Sunday, 06-Nov-94 08:49:37 GMT") — RFC 9110 requires
+        // accepting it; the pre-v0.9 java.time parser silently rejected it.
+        val rfc850 = java.text.SimpleDateFormat("EEEE, dd-MMM-yy HH:mm:ss 'GMT'", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }
+            .format(java.util.Date(mtime + 2_000))
+
+        val response = processor().process(
+            testRequest("/static/a.txt", headers = HttpHeaders.of("If-Modified-Since" to rfc850)),
+        )
+
+        assertEquals(HttpStatus.NOT_MODIFIED, response.status, "legacy date formats must revalidate")
+    }
+
+    @Test
     fun `if-modified-since after mtime answers 304`() = runBlocking {
         root.resolve("a.txt").writeText("hello")
         val first = processor().process(testRequest("/static/a.txt"))

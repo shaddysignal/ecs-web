@@ -262,6 +262,44 @@ internal class HttpConformanceTest {
         assertEquals("café", request.bodyText, "declared charset must drive decoding")
     }
 
+    // ---- decoder failures and dates (ADR 0047) ----
+
+    @Test
+    fun `a request with a failed decoder result answers 400 and closes`() {
+        val channel = EmbeddedChannel(
+            HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline())),
+        )
+        val garbage = DefaultFullHttpRequest(
+            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.GET, "/things/1",
+        )
+        garbage.setDecoderResult(io.netty.handler.codec.DecoderResult.failure(RuntimeException("bad framing")))
+
+        channel.writeInbound(garbage)
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertEquals(400, response.status().code(), "garbage must not reach the pipeline")
+        assertTrue(!channel.isOpen, "framing is unrecoverable — the connection must close")
+        response.release()
+    }
+
+    @Test
+    fun `every response carries a Date header`() {
+        val channel = EmbeddedChannel(
+            HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline())),
+        )
+
+        val plainGet = DefaultFullHttpRequest(
+            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.GET, "/things/1",
+        )
+        channel.writeInbound(plainGet)
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertNotNull(response.headers()["date"], "RFC 9110 SHOULD — now present")
+        response.release()
+    }
+
     // ---- cookies out & forms in (ADR 0041) ----
 
     @Test

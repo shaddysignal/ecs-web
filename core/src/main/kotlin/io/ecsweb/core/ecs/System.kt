@@ -92,6 +92,9 @@ class SystemPipeline {
         systems.sortBy { it.priority }
     }
 
+    /** All registered systems in execution order — for validation and debug imaging (ADR 0045). */
+    fun registered(): List<System> = ExecutionPhase.entries.flatMap { phases.getValue(it) }
+
     /**
      * Runs all phases in order. Errors are fail-fast (ADR 0011): a throwing
      * system cancels concurrent siblings in its phase, the phase's command

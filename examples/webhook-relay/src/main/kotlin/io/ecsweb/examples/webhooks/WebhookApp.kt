@@ -6,36 +6,26 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
-import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.http.ErrorComponent
-import io.ecsweb.core.http.ErrorRenderingSystem
 import io.ecsweb.core.http.HttpRequestComponent
+import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpServer
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.jsonResponse
-import io.ecsweb.core.http.routing.NotFoundSystem
+import io.ecsweb.core.http.preset.standardPipeline
 import io.ecsweb.core.http.routing.RouteMatchComponent
-import io.ecsweb.core.http.routing.RouterSystem
-import io.ecsweb.core.http.routing.routes
+import io.ecsweb.core.work.BackgroundWorkers
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 
 data object HookRequest : Component
 
 /** Attached once the HMAC checks out — downstream trusts this, not headers. */
 data class VerifiedHook(val source: String, val deliveryId: String, val payload: ByteArray) : Component
-
-data class HookWork(val source: String, val deliveryId: String, val payload: ByteArray)
 
 /**
  * AUTHENTICATION-phase HMAC check over the RAW body bytes (ADR 0037's
@@ -95,22 +85,21 @@ class DedupSystem : System {
 }
 
 /**
- * Fast-ack: 202 now, process later. Audit note (F-W1): "later" has NO
- * framework story — this app hand-rolls a scope + channel + worker, and
- * that background work is invisible to the server's graceful drain.
+ * Fast-ack: 202 now, process later. v0.9 (was audit note F-W1): "later" is
+ * now the framework's [BackgroundWorkers] — bounded queue, drain-on-close.
  */
-class EnqueueSystem(private val queue: Channel<HookWork>) : System {
+class EnqueueSystem(private val workers: BackgroundWorkers) : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
     override val priority = 0
     override val filter = EntityFilter(
         with = setOf(VerifiedHook::class),
-        without = setOf(io.ecsweb.core.http.HttpResponseComponent::class),
+        without = setOf(HttpResponseComponent::class),
     )
 
     override suspend fun execute(context: SystemContext) {
         for (entity in context.entities) {
             val hook = context.world.get<VerifiedHook>(entity) ?: continue
-            val queued = queue.trySend(HookWork(hook.source, hook.deliveryId, hook.payload)).isSuccess
+            val queued = workers.trySubmit { process(hook) }
             val outcome = if (queued) {
                 jsonResponse(mapOf("status" to "accepted"), HttpStatus.ACCEPTED)
             } else {
@@ -120,42 +109,33 @@ class EnqueueSystem(private val queue: Channel<HookWork>) : System {
             context.commands.attach(entity, outcome)
         }
     }
+
+    private suspend fun process(hook: VerifiedHook) {
+        delay(SIMULATED_WORK_MILLIS) // stand-in for forwarding/processing
+        logger.info("Processed {} delivery {} ({} bytes)", hook.source, hook.deliveryId, hook.payload.size)
+    }
+
+    private companion object {
+        const val SIMULATED_WORK_MILLIS = 100L
+        val logger = LoggerFactory.getLogger(EnqueueSystem::class.java)
+    }
 }
 
 private const val PORT = 8083
-private const val QUEUE_CAPACITY = 256
-private const val SIMULATED_WORK_MILLIS = 100L
-private val logger = LoggerFactory.getLogger("webhook-relay")
 
 fun main() {
     val secrets = mapOf("github" to "s3cr3t") // demo; real apps read config
-    val queue = Channel<HookWork>(QUEUE_CAPACITY)
-    // Audit note (F-W1): app-owned background scope, disconnected from the
-    // server's lifecycle — close() drains requests but not this worker.
-    val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    workers.launch {
-        for (work in queue) {
-            delay(SIMULATED_WORK_MILLIS) // stand-in for forwarding/processing
-            logger.info("Processed {} delivery {} ({} bytes)", work.source, work.deliveryId, work.payload.size)
+
+    // Outside-in lifecycles: the server closes first (drains requests → no
+    // new submits), then workers drain their queue (ADR 0046).
+    BackgroundWorkers().use { workers ->
+        val pipeline = standardPipeline {
+            routes { post("/hooks/{source}") { HookRequest } }
+            systems(SignatureVerifySystem(secrets), DedupSystem(), EnqueueSystem(workers))
         }
-    }
-
-    val pipeline = SystemPipeline().apply {
-        register(RouterSystem(routes { post("/hooks/{source}") { HookRequest } }))
-        register(SignatureVerifySystem(secrets))
-        register(DedupSystem())
-        register(EnqueueSystem(queue))
-        register(ErrorRenderingSystem())
-        register(NotFoundSystem())
-    }
-
-    HttpServer(pipeline).use { server ->
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                server.close()
-                workers.cancel()
-            },
-        )
-        server.start(PORT)
+        HttpServer(pipeline).use { server ->
+            Runtime.getRuntime().addShutdownHook(Thread { server.close() })
+            server.start(PORT)
+        }
     }
 }

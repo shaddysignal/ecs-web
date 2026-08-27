@@ -5,19 +5,15 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
-import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.ErrorRenderers
-import io.ecsweb.core.http.ErrorRenderingSystem
-import io.ecsweb.core.http.HttpHeaders
+import io.ecsweb.core.http.htmlResponse
+import io.ecsweb.core.http.preset.standardPipeline
+import io.ecsweb.core.http.redirect
 import io.ecsweb.core.http.HttpRequestComponent
-import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpServer
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.render.htmlEscape
-import io.ecsweb.core.http.routing.NotFoundSystem
-import io.ecsweb.core.http.routing.RouterSystem
-import io.ecsweb.core.http.routing.routes
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
@@ -27,9 +23,8 @@ data object HomePage : Component
 data object NewNoteForm : Component
 data object CreateNote : Component
 
-// Audit note (F-H1): "templates" are hand-rolled Kotlin string builders —
-// no layout/partial machinery exists. Functions work, but every interpolation
-// is one forgotten htmlEscape away from XSS.
+// Audit note (F-H1, still open): "templates" are hand-rolled Kotlin string
+// builders — an escape-by-default html builder remains future work.
 private fun page(title: String, body: String): String = """
     <!doctype html>
     <html lang="en">
@@ -40,17 +35,8 @@ private fun page(title: String, body: String): String = """
     </html>
 """.trimIndent()
 
-private fun htmlResponse(title: String, body: String) = HttpResponseComponent(
-    contentType = "text/html; charset=utf-8",
-    body = page(title, body),
-)
-
-// Audit note (F-H2): no redirect helper — every POST/redirect/GET flow
-// hand-builds a 302 with a Location header.
-private fun redirect(location: String) = HttpResponseComponent(
-    status = HttpStatus.FOUND,
-    headers = HttpHeaders.of("Location" to location),
-)
+// v0.9: htmlResponse/redirect are framework helpers now (was F-H2).
+private fun pageResponse(title: String, body: String) = htmlResponse(page(title, body))
 
 class HomeSystem(private val notes: List<Note>) : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
@@ -61,7 +47,7 @@ class HomeSystem(private val notes: List<Note>) : System {
         for (entity in context.entities) {
             val items = notes.joinToString("") { "<li>${htmlEscape(it.text)}</li>" }
             val body = "<ul>$items</ul><p><a href=\"/notes/new\">Add a note</a></p>"
-            context.commands.attach(entity, htmlResponse("Notes", body))
+            context.commands.attach(entity, pageResponse("Notes", body))
         }
     }
 }
@@ -79,7 +65,7 @@ class NewNoteFormSystem : System {
                 <button type="submit">Save</button>
                 </form>
             """.trimIndent()
-            context.commands.attach(entity, htmlResponse("New note", body))
+            context.commands.attach(entity, pageResponse("New note", body))
         }
     }
 }
@@ -112,24 +98,16 @@ private const val PORT = 8082
 fun main() {
     val notes = CopyOnWriteArrayList<Note>()
     val ids = AtomicLong()
-    // Audit note (F-T1 again): the wiring block, hand-repeated.
-    val pipeline = SystemPipeline().apply {
-        register(
-            RouterSystem(
-                routes {
-                    get("/") { HomePage }
-                    get("/notes/new") { NewNoteForm }
-                    post("/notes") { CreateNote }
-                },
-            ),
-        )
-        register(HomeSystem(notes))
-        register(NewNoteFormSystem())
-        register(CreateNoteSystem(notes, ids))
-        // An HTML site wants HTML errors — remembering to swap the renderer
-        // is on the app (audit note F-H3).
-        register(ErrorRenderingSystem(renderer = ErrorRenderers.HTML))
-        register(NotFoundSystem())
+    // v0.9: preset with one targeted knob (was F-T1/F-H3) — an HTML site is
+    // the errorRenderer assignment, not a re-recited pipeline.
+    val pipeline = standardPipeline {
+        errorRenderer = ErrorRenderers.HTML
+        routes {
+            get("/") { HomePage }
+            get("/notes/new") { NewNoteForm }
+            post("/notes") { CreateNote }
+        }
+        systems(HomeSystem(notes), NewNoteFormSystem(), CreateNoteSystem(notes, ids))
     }
 
     HttpServer(pipeline).use { server ->

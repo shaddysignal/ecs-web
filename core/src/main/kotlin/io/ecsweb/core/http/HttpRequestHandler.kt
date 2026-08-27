@@ -15,6 +15,7 @@ import io.netty.handler.codec.http.HttpResponse
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
+import io.netty.handler.codec.DateFormatter
 import io.netty.handler.codec.http.LastHttpContent
 import io.netty.handler.codec.http.cookie.Cookie
 import io.netty.handler.codec.http.cookie.CookieHeaderNames
@@ -45,6 +46,18 @@ internal class HttpRequestHandler(
 ) : SimpleChannelInboundHandler<FullHttpRequest>() {
 
     override fun channelRead0(ctx: ChannelHandlerContext, msg: FullHttpRequest) {
+        // A codec failure doesn't drop the message — it arrives with a failed
+        // DecoderResult attached. Processing it would be parsing garbage
+        // (ADR 0044/0047): answer 400 and drop the connection (framing is gone).
+        if (!msg.decoderResult().isSuccess) {
+            logger.debug("Rejecting undecodable request: {}", msg.decoderResult().cause()?.toString())
+            val bad = DefaultFullHttpResponse(
+                HttpVersion.HTTP_1_1, HttpResponseStatus.BAD_REQUEST, Unpooled.EMPTY_BUFFER,
+            )
+            HttpUtil.setContentLength(bad, 0)
+            ctx.writeAndFlush(bad).addListener(ChannelFutureListener.CLOSE)
+            return
+        }
         // Everything needed later must be extracted HERE: SimpleChannelInboundHandler
         // releases msg (and its pooled ByteBuf) as soon as this method returns.
         val request = HttpRequestComponent.from(msg)
@@ -143,6 +156,7 @@ internal class HttpRequestHandler(
         }
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
         nettyResponse.headers()[REQUEST_ID_HEADER] = exchange.correlationId
+        nettyResponse.headers()[HttpHeaderNames.DATE] = DateFormatter.format(java.util.Date()) // RFC 9110 SHOULD
         HttpUtil.setContentLength(nettyResponse, contentLength)
         HttpUtil.setKeepAlive(nettyResponse, exchange.keepAlive)
     }

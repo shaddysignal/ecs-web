@@ -11,15 +11,12 @@ import io.ecsweb.core.http.HttpRequestComponent
 import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.ResponseBody
+import io.netty.handler.codec.DateFormatter
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -92,7 +89,7 @@ class StaticFileSystem(
         val etag = "\"${attrs.size()}-$mtimeMillis\""
         val cacheHeaders = HttpHeaders.of(
             "ETag" to etag,
-            "Last-Modified" to RFC_1123.format(ZonedDateTime.ofInstant(Instant.ofEpochMilli(mtimeMillis), GMT)),
+            "Last-Modified" to DateFormatter.format(Date(mtimeMillis)),
         )
         return if (notModified(request, etag, mtimeMillis)) {
             // 304: headers only — the client's cached copy is still good.
@@ -123,13 +120,13 @@ class StaticFileSystem(
         }
     }
 
-    private fun sinceCoversMtime(ifModifiedSince: String, mtimeMillis: Long): Boolean = try {
-        val sinceMillis = ZonedDateTime.parse(ifModifiedSince, RFC_1123).toInstant().toEpochMilli()
+    private fun sinceCoversMtime(ifModifiedSince: String, mtimeMillis: Long): Boolean {
+        // Netty's DateFormatter accepts all three RFC 9110 date formats
+        // (RFC 1123, legacy RFC 850, asctime) — java.time's RFC_1123 parser
+        // alone was a shipped spec bug (ADR 0044/0047).
+        val since = DateFormatter.parseHttpDate(ifModifiedSince) ?: return false
         // HTTP dates have second granularity; compare at that resolution.
-        mtimeMillis / MILLIS_PER_SECOND <= sinceMillis / MILLIS_PER_SECOND
-    } catch (e: DateTimeParseException) {
-        logger.debug("Unparseable If-Modified-Since '{}': {}", ifModifiedSince, e.toString())
-        false
+        return mtimeMillis / MILLIS_PER_SECOND <= since.time / MILLIS_PER_SECOND
     }
 
     private fun notFound(relativePath: String) =
@@ -141,8 +138,6 @@ class StaticFileSystem(
 
     companion object {
         private const val MILLIS_PER_SECOND = 1_000L
-        private val GMT = ZoneId.of("GMT")
-        private val RFC_1123 = DateTimeFormatter.RFC_1123_DATE_TIME
 
         // Own table over Files.probeContentType: that one is installation-
         // dependent (returns null on minimal containers) — determinism wins.
