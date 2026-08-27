@@ -10,8 +10,12 @@ import io.ecsweb.core.http.cors.CorsPolicy
 import io.ecsweb.core.http.cors.CorsSystem
 import io.ecsweb.core.http.files.StaticFileRequest
 import io.ecsweb.core.http.files.StaticFileSystem
+import io.ecsweb.core.http.auth.AuthGuardSystem
+import io.ecsweb.core.http.auth.AuthRequired
 import io.ecsweb.core.http.render.FormatNegotiationSystem
 import io.ecsweb.core.http.render.HtmlRequested
+import io.ecsweb.core.http.session.InMemorySessionStore
+import io.ecsweb.core.http.session.SessionSystem
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 import io.ecsweb.core.http.metrics.MetricsEndpointSystem
@@ -35,6 +39,9 @@ fun main() {
         get("/greet/{name}") { GreetRequest(it.param("name") ?: "World") }
         get("/health") { HealthRequest }
         get("/metrics") { MetricsRequest }
+        post("/login") { LoginRequest }
+        get("/me", AuthRequired) { MeRequest }
+        post("/logout", AuthRequired) { LogoutRequest }
         group("/api") {
             post("/greet") { CreateGreeting }
         }
@@ -45,10 +52,16 @@ fun main() {
     }
 
     val metrics = MetricsRegistry()
+    val sessions = InMemorySessionStore()
     val pipeline = SystemPipeline().apply {
         register(CorsSystem(CorsPolicy.allowAll())) // demo policy; real apps enumerate origins
         register(FormatNegotiationSystem())
         register(RouterSystem(appRoutes))
+        register(SessionSystem(sessions))
+        register(AuthGuardSystem())
+        register(LoginSystem(sessions))
+        register(MeSystem())
+        register(LogoutSystem(sessions))
         register(GreetingSystem())
         register(CreateGreetingSystem())
         register(HealthSystem())

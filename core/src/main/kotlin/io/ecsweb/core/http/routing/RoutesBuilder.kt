@@ -25,23 +25,28 @@ class RoutesBuilder internal constructor(private val prefix: String = "") {
 
     private val routes = mutableListOf<Route>()
 
-    fun get(pattern: String, payload: ((RouteMatchComponent) -> Component)? = null) =
-        route(HttpMethod.GET, pattern, payload)
+    fun get(pattern: String, vararg markers: Component, payload: ((RouteMatchComponent) -> Component)? = null) =
+        route(HttpMethod.GET, pattern, *markers, payload = payload)
 
-    fun post(pattern: String, payload: ((RouteMatchComponent) -> Component)? = null) =
-        route(HttpMethod.POST, pattern, payload)
+    fun post(pattern: String, vararg markers: Component, payload: ((RouteMatchComponent) -> Component)? = null) =
+        route(HttpMethod.POST, pattern, *markers, payload = payload)
 
-    fun put(pattern: String, payload: ((RouteMatchComponent) -> Component)? = null) =
-        route(HttpMethod.PUT, pattern, payload)
+    fun put(pattern: String, vararg markers: Component, payload: ((RouteMatchComponent) -> Component)? = null) =
+        route(HttpMethod.PUT, pattern, *markers, payload = payload)
 
-    fun delete(pattern: String, payload: ((RouteMatchComponent) -> Component)? = null) =
-        route(HttpMethod.DELETE, pattern, payload)
+    fun delete(pattern: String, vararg markers: Component, payload: ((RouteMatchComponent) -> Component)? = null) =
+        route(HttpMethod.DELETE, pattern, *markers, payload = payload)
 
-    fun patch(pattern: String, payload: ((RouteMatchComponent) -> Component)? = null) =
-        route(HttpMethod.PATCH, pattern, payload)
+    fun patch(pattern: String, vararg markers: Component, payload: ((RouteMatchComponent) -> Component)? = null) =
+        route(HttpMethod.PATCH, pattern, *markers, payload = payload)
 
-    fun route(method: HttpMethod, pattern: String, payload: ((RouteMatchComponent) -> Component)? = null) {
-        routes += Route(method, prefix + pattern, payload)
+    fun route(
+        method: HttpMethod,
+        pattern: String,
+        vararg markers: Component,
+        payload: ((RouteMatchComponent) -> Component)? = null,
+    ) {
+        routes += Route(method, prefix + pattern, markers.toList(), payload)
     }
 
     /** Nested routes share [groupPrefix]; groups nest arbitrarily. */

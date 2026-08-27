@@ -43,7 +43,7 @@ class RequestProcessor(
                     status = HttpStatus.INTERNAL_SERVER_ERROR,
                     body = "No system produced a response for ${request.method} ${request.path}\n",
                 )
-            withCorsHeaders(world, entity, response)
+            finalize(world, entity, response)
         } catch (e: TimeoutCancellationException) {
             // Catching the *timeout* subtype only: an external cancellation
             // (server shutdown) raises plain CancellationException, which must
@@ -60,21 +60,24 @@ class RequestProcessor(
     }
 
     /**
-     * CORS grant headers apply to *whatever* the pipeline produced — errors
-     * and 304s included — so they merge here, after the pipeline, where the
-     * final response is known (ADR 0039).
+     * Cross-cutting response data — CORS grants (ADR 0039) and cookies
+     * (ADR 0041) — applies to *whatever* the pipeline produced, errors and
+     * 304s included, so it merges here where the final response is known.
      */
-    private fun withCorsHeaders(
+    private fun finalize(
         world: World,
         entity: Entity,
         response: HttpResponseComponent,
     ): HttpResponseComponent {
-        val cors = world.get<CorsHeadersComponent>(entity) ?: return response
+        val cors = world.get<CorsHeadersComponent>(entity)
+        val extraCookies = world.get<ResponseCookiesComponent>(entity)
+        if (cors == null && extraCookies == null) return response
         return HttpResponseComponent(
             status = response.status,
             contentType = response.contentType,
             body = response.body,
-            headers = response.headers + cors.headers,
+            headers = cors?.let { response.headers + it.headers } ?: response.headers,
+            cookies = response.cookies + extraCookies?.cookies.orEmpty(),
         )
     }
 

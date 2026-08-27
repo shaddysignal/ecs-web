@@ -1,8 +1,10 @@
 # Gap analysis — where the framework actually stands
 
-**Status update (v0.7):** Tier 1 closed in full — #1 → ADR 0037, #2/#3 →
-ADR 0038, #4 → ADR 0039 — plus the conformance suite and the Tier-5 pins
-(#14 encoded slash, #15 trailing slash). Tiers 2–4 are v0.8 targets.
+**Status update (v0.8):** Tiers 1–4 closed. Tier 1 → v0.7 (ADRs 0037–0039,
+plus the conformance suite and the Tier-5 pins #14/#15). Tier 2 (Set-Cookie,
+forms) → ADR 0041. Tier 3 (slowloris, body cap) → ADR 0043. Tier 4
+(auth/sessions) → ADR 0042. Remaining open: multipart, jsonBody content-type
+check, access log, Date header, `SystemPipeline.validate()` — see ROADMAP.
 
 **Date:** 2026-08-27, after v0.6. A deliberate pause: what's missing, what
 quietly fell off lists, and what was never on any list. Live-probed where

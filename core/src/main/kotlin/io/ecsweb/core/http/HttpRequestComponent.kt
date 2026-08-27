@@ -64,6 +64,19 @@ class HttpRequestComponent(
 
     fun cookie(name: String): String? = cookies[name]
 
+    /**
+     * Form fields when the body is `application/x-www-form-urlencoded`
+     * (ADR 0041); empty for any other content type. Parsed lazily with the
+     * same decoder the query string uses — form bodies *are* query strings.
+     */
+    val formParams: Map<String, List<String>> by lazy {
+        val contentType = headers["content-type"] ?: return@lazy emptyMap()
+        if (!contentType.startsWith("application/x-www-form-urlencoded")) return@lazy emptyMap()
+        QueryStringDecoder(bodyText, false).parameters()
+    }
+
+    fun formParam(name: String): String? = formParams[name]?.firstOrNull()
+
     override fun toString(): String =
         "HttpRequestComponent($method $uri, ${body.size} body bytes)"
 

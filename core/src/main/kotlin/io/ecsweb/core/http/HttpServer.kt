@@ -41,6 +41,13 @@ class HttpServer(
     requestTimeout: Duration = RequestProcessor.DEFAULT_TIMEOUT,
     private val drainTimeout: Duration = DEFAULT_DRAIN_TIMEOUT,
     tls: TlsConfig? = null,
+    /**
+     * Connections idle (no reads *and* no writes) longer than this are
+     * closed — the slowloris defense (ADR 0043). Zero disables.
+     */
+    private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+    /** Request bodies above this are rejected with 413 by the aggregator. */
+    private val maxRequestBytes: Int = DEFAULT_MAX_REQUEST_BYTES,
 ) : AutoCloseable {
 
     private val processor = RequestProcessor(pipeline, requestTimeout)
@@ -85,7 +92,9 @@ class HttpServer(
                 // Wire-level event log; DEBUG so production INFO stays quiet.
                 .handler(LoggingHandler(LogLevel.DEBUG))
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
-                .childHandler(HttpChannelInitializer(scope, processor, sslContext, http2))
+                .childHandler(
+                    HttpChannelInitializer(scope, processor, sslContext, http2, idleTimeout, maxRequestBytes),
+                )
 
             val channel = bootstrap.bind(requestedPort).sync().channel()
             serverChannel = channel
@@ -133,7 +142,9 @@ class HttpServer(
 
     companion object {
         private const val SOCKET_BACKLOG = 128
+        const val DEFAULT_MAX_REQUEST_BYTES: Int = 512 * 1024
         val DEFAULT_DRAIN_TIMEOUT: Duration = 15.seconds
+        val DEFAULT_IDLE_TIMEOUT: Duration = 60.seconds
         private val logger = LoggerFactory.getLogger(HttpServer::class.java)
     }
 }

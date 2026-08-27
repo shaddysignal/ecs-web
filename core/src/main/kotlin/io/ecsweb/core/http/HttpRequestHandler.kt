@@ -16,6 +16,10 @@ import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
 import io.netty.handler.codec.http.LastHttpContent
+import io.netty.handler.codec.http.cookie.Cookie
+import io.netty.handler.codec.http.cookie.CookieHeaderNames
+import io.netty.handler.codec.http.cookie.DefaultCookie
+import io.netty.handler.codec.http.cookie.ServerCookieEncoder
 import io.netty.handler.stream.ChunkedNioFile
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -131,10 +135,31 @@ internal class HttpRequestHandler(
         for (name in response.headers.names()) {
             nettyResponse.headers().set(name, response.headers.getAll(name))
         }
+        // One Set-Cookie line each — they must never be comma-joined (ADR 0041).
+        for (cookie in response.cookies) {
+            nettyResponse.headers().add(
+                HttpHeaderNames.SET_COOKIE, ServerCookieEncoder.STRICT.encode(cookie.toNetty()),
+            )
+        }
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
         nettyResponse.headers()[REQUEST_ID_HEADER] = exchange.correlationId
         HttpUtil.setContentLength(nettyResponse, contentLength)
         HttpUtil.setKeepAlive(nettyResponse, exchange.keepAlive)
+    }
+
+    private fun ResponseCookie.toNetty(): Cookie = DefaultCookie(name, value).also {
+        maxAgeSeconds?.let { age -> it.setMaxAge(age) }
+        it.setPath(path)
+        domain?.let { d -> it.setDomain(d) }
+        it.isHttpOnly = httpOnly
+        it.isSecure = secure
+        it.setSameSite(
+            when (sameSite) {
+                ResponseCookie.SameSite.STRICT -> CookieHeaderNames.SameSite.Strict
+                ResponseCookie.SameSite.LAX -> CookieHeaderNames.SameSite.Lax
+                ResponseCookie.SameSite.NONE -> CookieHeaderNames.SameSite.None
+            },
+        )
     }
 
     override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {

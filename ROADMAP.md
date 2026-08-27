@@ -155,7 +155,7 @@ to feel where the framework hurts, not just where it's incomplete.
 - [x] **Conformance suite** (`HttpConformanceTest`) + pins for encoded-slash
   and trailing-slash semantics.
 
-## v0.8 — State & sessions
+## v0.8 — State & sessions ✅ (2026-08-27; session model user-selected)
 
 - **Set-Cookie API** (typed cookie with attributes; multi-header correctness).
 - **Forms**: `application/x-www-form-urlencoded` first; multipart later.

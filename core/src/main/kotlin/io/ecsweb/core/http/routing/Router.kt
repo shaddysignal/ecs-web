@@ -24,6 +24,13 @@ import io.ecsweb.core.http.HttpStatus
 class Route(
     internal val method: HttpMethod,
     pattern: String,
+    /**
+     * Static markers attached alongside the payload (ADR 0042) — e.g.
+     * `AuthRequired`, format markers. Third feature to want them; the auth
+     * guard finally forced the API. Declared before [payload] so trailing
+     * lambdas keep binding to the payload.
+     */
+    private val markers: List<Component> = emptyList(),
     private val payload: ((RouteMatchComponent) -> Component)? = null,
 ) {
     private val routePattern = RoutePattern(pattern)
@@ -32,7 +39,7 @@ class Route(
     internal fun match(method: HttpMethod, path: String): List<Component>? {
         if (method != this.method) return null
         val match = routePattern.match(path) ?: return null
-        return listOfNotNull(match, payload?.invoke(match))
+        return listOfNotNull(match, payload?.invoke(match)) + markers
     }
 
     internal fun pathMatches(path: String): Boolean = routePattern.match(path) != null

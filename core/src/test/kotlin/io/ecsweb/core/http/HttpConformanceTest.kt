@@ -262,6 +262,64 @@ internal class HttpConformanceTest {
         assertEquals("café", request.bodyText, "declared charset must drive decoding")
     }
 
+    // ---- cookies out & forms in (ADR 0041) ----
+
+    @Test
+    fun `response cookies go out as separate Set-Cookie lines`() {
+        val respond = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                context.entities.forEach {
+                    context.commands.attach(
+                        it,
+                        HttpResponseComponent(
+                            body = "ok",
+                            cookies = listOf(
+                                ResponseCookie("a", "1"),
+                                ResponseCookie("b", "2", maxAgeSeconds = 60, secure = true),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        val channel = EmbeddedChannel(
+            HttpRequestHandler(
+                CoroutineScope(Dispatchers.Unconfined),
+                RequestProcessor(SystemPipeline().apply { register(respond) }),
+            ),
+        )
+
+        val wireGet = io.netty.handler.codec.http.HttpMethod.GET
+        channel.writeInbound(DefaultFullHttpRequest(HttpVersion.HTTP_1_1, wireGet, "/"))
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        val setCookies = response.headers().getAll("set-cookie")
+        assertEquals(2, setCookies.size, "cookies must never be comma-joined into one header")
+        assertTrue(setCookies[0].startsWith("a=1"))
+        assertTrue("HTTPOnly" in setCookies[0] || "HttpOnly" in setCookies[0])
+        assertTrue("Max-Age=60" in setCookies[1] && "Secure" in setCookies[1])
+        response.release()
+    }
+
+    @Test
+    fun `form bodies parse as formParams, other content types do not`() {
+        val form = testRequest(
+            "/x", method = HttpMethod.POST, body = "name=Anna+Lee&tag=a&tag=b",
+            headers = HttpHeaders.of("Content-Type" to "application/x-www-form-urlencoded"),
+        )
+        assertEquals("Anna Lee", form.formParam("name"), "plus-encoding must decode")
+        assertEquals(listOf("a", "b"), form.formParams["tag"])
+
+        val json = testRequest(
+            "/x", method = HttpMethod.POST, body = "name=x",
+            headers = HttpHeaders.of("Content-Type" to "application/json"),
+        )
+        assertTrue(json.formParams.isEmpty(), "formParams must respect the declared content type")
+    }
+
     // ---- path semantics pinned as contracts (GAPS.md tier 5) ----
 
     @Test

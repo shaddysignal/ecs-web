@@ -16,6 +16,8 @@ class HttpResponseComponent(
     val contentType: String = "text/plain; charset=utf-8",
     val body: ResponseBody = ResponseBody.EMPTY,
     val headers: HttpHeaders = HttpHeaders.EMPTY,
+    /** Encoded by the transport as one `Set-Cookie` line each (ADR 0041). */
+    val cookies: List<ResponseCookie> = emptyList(),
 ) : Component {
 
     constructor(
@@ -23,14 +25,16 @@ class HttpResponseComponent(
         contentType: String = "text/plain; charset=utf-8",
         body: String,
         headers: HttpHeaders = HttpHeaders.EMPTY,
-    ) : this(status, contentType, ResponseBody.Bytes(body.encodeToByteArray()), headers)
+        cookies: List<ResponseCookie> = emptyList(),
+    ) : this(status, contentType, ResponseBody.Bytes(body.encodeToByteArray()), headers, cookies)
 
     constructor(
         status: HttpStatus = HttpStatus.OK,
         contentType: String = "text/plain; charset=utf-8",
         body: ByteArray,
         headers: HttpHeaders = HttpHeaders.EMPTY,
-    ) : this(status, contentType, ResponseBody.Bytes(body), headers)
+        cookies: List<ResponseCookie> = emptyList(),
+    ) : this(status, contentType, ResponseBody.Bytes(body), headers, cookies)
 
     /** In-memory body decoded as UTF-8. Only valid for [ResponseBody.Bytes]. */
     val bodyText: String

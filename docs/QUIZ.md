@@ -1256,6 +1256,76 @@ keep-alive HEAD response gets parsed as the next response's status line —
 it corrupts every subsequent exchange on the connection, not just yours.
 </details>
 
+## ADR 0041–0043 — State, sessions, hardening
+
+**Q122.** Why must Set-Cookie headers never be comma-joined, and how does the
+framework carry cookies to make that safe?
+
+<details><summary>Answer</summary>
+RFC 6265: commas are legal <em>inside</em> cookie values, so joined headers
+are unparseable. Cookies ride as typed <code>ResponseCookie</code>s (on the
+response or via <code>ResponseCookiesComponent</code>, the CORS merge
+pattern) and the transport writes one <code>add()</code>ed header line each.
+</details>
+
+**Q123.** What single property decided server-side sessions over signed
+cookies, and what's its cost?
+
+<details><summary>Answer</summary>
+Revocation: <code>store.delete(id)</code> ends a session immediately —
+signed cookies stay valid until expiry wherever they've been copied. Cost:
+server-side state (a store to run and scale).
+</details>
+
+**Q124.** "Session ≠ authentication." What does `SessionSystem` attach in
+each case?
+
+<details><summary>Answer</summary>
+Every valid session attaches <code>SessionComponent</code>; only sessions
+carrying the <code>principal.*</code> keys also attach
+<code>PrincipalComponent</code>. An anonymous cart session is guarded out
+by <code>AuthGuardSystem</code> exactly like no session at all.
+</details>
+
+**Q125.** How is "this route requires auth" expressed, and why is the guard a
+filter rather than an interceptor?
+
+<details><summary>Answer</summary>
+A route marker (<code>get("/me", AuthRequired) { … }</code>) and a
+VALIDATION system filtered <code>with = {AuthRequired}, without =
+{Principal}</code> attaching a 401 error component. Declarative selection is
+the framework's one dispatch mechanism (ADR 0018/0034/0036) — an
+interceptor chain would be a second one.
+</details>
+
+**Q126.** The route-markers API landed on its third ask. What broke on the
+first compile, and what's the lesson?
+
+<details><summary>Answer</summary>
+<code>markers</code> was added after <code>payload</code>, so Kotlin bound
+existing trailing lambdas to the wrong parameter. Trailing-lambda binding
+targets the <em>last</em> parameter — DSL ergonomics constrain parameter
+order, and order is part of the API contract.
+</details>
+
+**Q127.** Why does the idle timeout watch *all*-idle rather than read-idle,
+and why does it sit first in the channel pipeline?
+
+<details><summary>Answer</summary>
+Read-idle would kill long downloads (client quietly receiving for minutes);
+all-idle only fires when nothing moves either way. First in the pipeline so
+it also covers the TLS handshake and slowloris-style header dribbling —
+phases before any HTTP object exists.
+</details>
+
+**Q128.** Name the three timeout floors and what each guards.
+
+<details><summary>Answer</summary>
+Wire idle (60s) — connection slots against slow/idle clients; request
+deadline (10s) — pipeline work per request; drain bound (15s) — shutdown
+completeness. They compose because each scope strictly contains the next.
+</details>
+
 ---
 
 ## Quiz history
