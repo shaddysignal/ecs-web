@@ -11,4 +11,10 @@ import java.nio.file.Path
 data class TlsConfig(
     val certificateChain: Path,
     val privateKey: Path,
+    /**
+     * Offer HTTP/2 via ALPN (ADR 0030); clients that don't speak it fall back
+     * to HTTP/1.1 in the same handshake. h2 is TLS-only here — browsers never
+     * use cleartext h2c, so this flag lives on the TLS config.
+     */
+    val http2: Boolean = true,
 )

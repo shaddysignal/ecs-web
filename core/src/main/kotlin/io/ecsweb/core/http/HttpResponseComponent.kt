@@ -7,15 +7,33 @@ import io.ecsweb.core.ecs.Component
  * decides the outcome (ADR 0014). Attaching a new one replaces the previous
  * (one-component-per-type rule, ADR 0008) — later phases can overrule earlier
  * ones, e.g. an error page overwriting a half-built success response.
+ *
+ * The body is bytes (ADR 0028) — HTTP bodies *are* bytes; text is the special
+ * case, served by the [String] constructor and [bodyText]. Deliberately not a
+ * data class: `ByteArray` breaks structural equality, and component identity
+ * comparison was never part of the contract.
  */
-data class HttpResponseComponent(
+class HttpResponseComponent(
     val status: HttpStatus = HttpStatus.OK,
     val contentType: String = "text/plain; charset=utf-8",
-    val body: String = "",
-    /**
-     * Extra response headers (cookies, cache-control, Location…). The
-     * [contentType] field and the correlation id header always win over
-     * entries here — the transport writes them last (ADR 0024).
-     */
+    val body: ByteArray = EMPTY_BODY,
     val headers: HttpHeaders = HttpHeaders.EMPTY,
-) : Component
+) : Component {
+
+    constructor(
+        status: HttpStatus = HttpStatus.OK,
+        contentType: String = "text/plain; charset=utf-8",
+        body: String,
+        headers: HttpHeaders = HttpHeaders.EMPTY,
+    ) : this(status, contentType, body.encodeToByteArray(), headers)
+
+    /** The body decoded as UTF-8 — for text responses and assertions. */
+    val bodyText: String get() = body.decodeToString()
+
+    override fun toString(): String =
+        "HttpResponseComponent(status=$status, contentType=$contentType, ${body.size} body bytes)"
+
+    private companion object {
+        val EMPTY_BODY = ByteArray(0)
+    }
+}

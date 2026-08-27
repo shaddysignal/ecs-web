@@ -25,6 +25,7 @@ dependencies {
     // framework-own types, so no Netty type escapes this module.
     implementation(libs.netty.handler)
     implementation(libs.netty.codec.http)
+    implementation(libs.netty.codec.http2)
     implementation(libs.netty.transport.classes.epoll)
     implementation(libs.netty.transport.classes.kqueue)
 
@@ -41,6 +42,13 @@ dependencies {
     testRuntimeOnly(libs.logback.classic)
     // Throwaway certs for the TLS end-to-end test (ADR 0026).
     testRuntimeOnly(libs.bcpkix)
+}
+
+tasks.test {
+    // The h2 E2E test uses java.net.http against a throwaway self-signed cert;
+    // the client has no per-connection hostname-verifier hook, so it's disabled
+    // JVM-wide for tests only. Never ship this flag.
+    systemProperty("jdk.internal.httpclient.disableHostnameVerification", "true")
 }
 
 jmh {

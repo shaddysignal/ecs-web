@@ -118,7 +118,7 @@ internal class MetricsTest {
         val response = RequestProcessor(pipeline).process(testRequest("/metrics"))
 
         assertEquals(HttpStatus.OK, response.status)
-        assertTrue(""""route":"/x"""" in response.body)
-        assertTrue(""""count":1""" in response.body)
+        assertTrue(""""route":"/x"""" in response.bodyText)
+        assertTrue(""""count":1""" in response.bodyText)
     }
 }

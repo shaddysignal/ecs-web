@@ -38,8 +38,8 @@ internal class ErrorRenderingTest {
 
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.status)
         assertEquals(JSON_CONTENT_TYPE, response.contentType)
-        assertTrue(""""status":422""" in response.body)
-        assertTrue("name too long" in response.body)
+        assertTrue(""""status":422""" in response.bodyText)
+        assertTrue("name too long" in response.bodyText)
     }
 
     @Test

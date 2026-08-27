@@ -7,6 +7,8 @@ import io.netty.channel.Channel
 import io.netty.channel.ChannelOption
 import io.netty.handler.logging.LogLevel
 import io.netty.handler.logging.LoggingHandler
+import io.netty.handler.ssl.ApplicationProtocolConfig
+import io.netty.handler.ssl.ApplicationProtocolNames
 import io.netty.handler.ssl.SslContextBuilder
 import java.net.InetSocketAddress
 import kotlin.time.Duration
@@ -45,8 +47,21 @@ class HttpServer(
 
     // Built eagerly so bad key material fails at construction, not first
     // connection. JDK TLS provider — see ADR 0026 for the BoringSSL trade-off.
+    private val http2 = tls?.http2 == true
     private val sslContext = tls?.let {
-        SslContextBuilder.forServer(it.certificateChain.toFile(), it.privateKey.toFile()).build()
+        val builder = SslContextBuilder.forServer(it.certificateChain.toFile(), it.privateKey.toFile())
+        if (it.http2) {
+            builder.applicationProtocolConfig(
+                ApplicationProtocolConfig(
+                    ApplicationProtocolConfig.Protocol.ALPN,
+                    ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
+                    ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
+                    ApplicationProtocolNames.HTTP_2,
+                    ApplicationProtocolNames.HTTP_1_1,
+                ),
+            )
+        }
+        builder.build()
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val transport = TransportProvider.produce()
@@ -70,7 +85,7 @@ class HttpServer(
                 // Wire-level event log; DEBUG so production INFO stays quiet.
                 .handler(LoggingHandler(LogLevel.DEBUG))
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
-                .childHandler(HttpChannelInitializer(scope, processor, sslContext))
+                .childHandler(HttpChannelInitializer(scope, processor, sslContext, http2))
 
             val channel = bootstrap.bind(requestedPort).sync().channel()
             serverChannel = channel

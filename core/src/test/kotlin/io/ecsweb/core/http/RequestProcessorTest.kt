@@ -46,7 +46,7 @@ internal class RequestProcessorTest {
         val response = processor.process(testRequest("/greet?name=Ann"))
 
         assertEquals(HttpStatus.OK, response.status)
-        assertEquals("Hello, Ann!\n", response.body)
+        assertEquals("Hello, Ann!\n", response.bodyText)
     }
 
     @Test
@@ -57,7 +57,7 @@ internal class RequestProcessorTest {
 
         val response = processor.process(testRequest("/greet?name=Anna%20Lee"))
 
-        assertEquals("Hello, Anna Lee!\n", response.body)
+        assertEquals("Hello, Anna Lee!\n", response.bodyText)
     }
 
     @Test
@@ -67,7 +67,7 @@ internal class RequestProcessorTest {
         val response = processor.process(testRequest("/nowhere"))
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.status)
-        assertTrue("No system produced a response" in response.body)
+        assertTrue("No system produced a response" in response.bodyText)
     }
 
     @Test

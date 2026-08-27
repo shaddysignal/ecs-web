@@ -53,7 +53,7 @@ internal class RouterSystemTest {
         val response = processor.process(testRequest("/users/42"))
 
         assertEquals(HttpStatus.OK, response.status)
-        assertEquals("user=42", response.body)
+        assertEquals("user=42", response.bodyText)
     }
 
     @Test
@@ -87,7 +87,7 @@ internal class RouterSystemTest {
 
         val response = processor.process(testRequest("/users/42"))
 
-        assertEquals("user=42", response.body)
+        assertEquals("user=42", response.bodyText)
     }
 
     @Test

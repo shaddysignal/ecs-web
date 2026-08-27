@@ -876,6 +876,88 @@ and ADR 0020 (correlation ids flow via MDC, which logback's JsonEncoder
 includes automatically). JSON-vs-pattern became a pure config profile.
 </details>
 
+## ADR 0028 — Bytes-first body
+
+**Q87.** Why did `HttpResponseComponent` stop being a data class when the body
+became `ByteArray`?
+
+<details><summary>Answer</summary>
+Data-class equality is structural — except arrays, which compare by
+identity. A data class with silently broken <code>equals</code> is worse
+than a plain class without one; component equality was never in the
+contract anyway.
+</details>
+
+**Q88.** Why was a sealed `ResponseBody` (Text/Bytes/Stream) rejected for now?
+
+<details><summary>Answer</summary>
+Every consumer would pay a <code>when</code> today for a Stream variant that
+doesn't exist. The sealed refactor arrives with streaming itself, designed
+against a real backpressure story instead of a guess.
+</details>
+
+## ADR 0029 — Static files
+
+**Q89.** Why does the traversal defense need *two* path checks, and what
+attack does each stop?
+
+<details><summary>Answer</summary>
+<code>normalize()</code> is purely lexical: it catches <code>..</code>
+segments but follows nothing — a symlink inside the root pointing outside
+sails through it. The second check re-validates the <code>toRealPath()</code>
+(symlinks resolved) against the root's real path.
+</details>
+
+**Q90.** Traversal attempts, symlink escapes, and missing files all answer an
+identical 404. Why not 403 for the attacks?
+
+<details><summary>Answer</summary>
+A 403 confirms to a prober that a defense noticed them, and
+distinguishable answers let them map what exists. Uniform 404 reveals
+nothing.
+</details>
+
+**Q91.** Why does the file read run under `withContext(Dispatchers.IO)` when
+the pipeline already runs on `Dispatchers.Default`?
+
+<details><summary>Answer</summary>
+<code>Files.readAllBytes</code> <em>blocks</em> its thread. Default is a
+small CPU-sized pool — blocking it starves all pipeline work; IO is the
+elastic pool built to absorb blocked threads.
+</details>
+
+## ADR 0030 — HTTP/2
+
+**Q92.** HTTP/2 changed the entire wire format. How much framework code
+changed above the transport adapter, and what made that possible?
+
+<details><summary>Answer</summary>
+None. Netty's multiplex handler turns each h2 stream into a child channel,
+and <code>Http2StreamFrameToHttpObjectCodec</code> translates it to
+HTTP/1-style objects — so the exact same aggregator + handler stack (and
+everything above it: systems, metrics, timeouts, correlation) is reused.
+ADR 0021's boundary rule: protocols are adapter concerns.
+</details>
+
+**Q93.** How does one server serve both h2 and http/1.1 clients with no
+configuration?
+
+<details><summary>Answer</summary>
+ALPN: during the TLS handshake the client and server agree on a protocol
+per connection; the negotiation handler then builds the matching pipeline —
+h2 clients get the frame codec, everyone else falls back to the classic
+HTTP/1.1 stack.
+</details>
+
+**Q94.** The nested-comment bug (Q58) struck a second time in v0.4. Where,
+and what does the recurrence teach?
+
+<details><summary>Answer</summary>
+A KDoc example containing <code>/static/*</code> — the slash-star pair again
+opened a nested comment. Knowing about a footgun doesn't retire it;
+recurring hazards want mechanical guards (lint/convention), not memory.
+</details>
+
 ---
 
 ## Quiz history

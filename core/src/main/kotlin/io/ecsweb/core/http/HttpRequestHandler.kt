@@ -64,7 +64,7 @@ internal class HttpRequestHandler(
         keepAlive: Boolean,
         correlationId: String,
     ) {
-        val content = Unpooled.copiedBuffer(response.body, StandardCharsets.UTF_8)
+        val content = Unpooled.wrappedBuffer(response.body)
         // The single point where framework status becomes wire status (ADR 0021);
         // valueOf supplies standard reason phrases for known codes.
         val nettyStatus = HttpResponseStatus.valueOf(response.status.code)

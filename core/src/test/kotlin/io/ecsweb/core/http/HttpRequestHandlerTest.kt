@@ -165,6 +165,34 @@ internal class HttpRequestHandlerTest {
     }
 
     @Test
+    fun `a binary body reaches the wire byte-for-byte`() {
+        val payload = byteArrayOf(0, 1, 2, -1, 127, -128)
+        val respond = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                context.entities.forEach {
+                    context.commands.attach(
+                        it,
+                        HttpResponseComponent(contentType = "application/octet-stream", body = payload),
+                    )
+                }
+            }
+        }
+        val channel = channelWith(respond)
+
+        channel.writeInbound(get("/blob"))
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        val wire = ByteArray(response.content().readableBytes())
+        response.content().readBytes(wire)
+        assertTrue(payload.contentEquals(wire), "bytes must survive untouched — no charset round-trip")
+        assertEquals(payload.size.toLong(), HttpUtil.getContentLength(response))
+        response.release()
+    }
+
+    @Test
     fun `connection-close request closes the channel after the response`() {
         val channel = channelWith(EchoSystem())
         val request = get("/")

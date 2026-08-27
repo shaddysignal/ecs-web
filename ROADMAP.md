@@ -82,12 +82,26 @@ The goal: a small REST service is *pleasant*, not just possible.
   grow beyond `body: String` (bytes, then streams) — one redesign, done
   once, not squeezed in twice.
 
-## v0.4 — The body model grows up
+## v0.4 — The body model grows up ✅ (2026-08-27)
 
-- **Bytes-first response body** (breaking change done deliberately): static
-  file serving with path-traversal defense rides on it.
-- **HTTP/2** (ALPN; revisit BoringSSL with benchmarks — ADR 0026's trigger).
+- [x] **Bytes-first response body**: `body: ByteArray` + String convenience
+  constructor + `bodyText`; no longer a data class (ByteArray breaks
+  structural equality) → [ADR 0028](docs/decisions/0028-bytes-first-body.md)
+- [x] **Static files**: `StaticFileSystem` — layered traversal defense
+  (lexical + real-path), uniform 404s, size cap, `Dispatchers.IO` for the
+  blocking read → [ADR 0029](docs/decisions/0029-static-files.md)
+- [x] **HTTP/2**: ALPN over TLS with http/1.1 fallback; each h2 stream
+  translated to the *same* aggregator+handler stack — zero framework changes
+  above the adapter → [ADR 0030](docs/decisions/0030-http2-alpn.md)
+- BoringSSL still deferred behind benchmarks (ADR 0026/0030).
+
+## v0.5 — Streaming & polish
+
+- **Sealed response body** (Text/Bytes/Stream) — ADR 0028's trigger: file
+  streaming via `FileRegion` zero-copy, SSE.
 - **Per-route error mapping** (deferred from v0.2).
+- **Caching headers** for static files (ETag/Last-Modified).
+- **JMH re-run**: price v0.2–v0.4's additions against the 2.6 µs baseline.
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
 

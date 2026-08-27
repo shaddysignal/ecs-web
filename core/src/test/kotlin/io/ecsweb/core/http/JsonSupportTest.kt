@@ -11,7 +11,7 @@ internal class JsonSupportTest {
         // Map serializers are built in — no @Serializable needed for the test.
         val response = jsonResponse(mapOf("greeting" to "Hello"))
 
-        assertEquals("""{"greeting":"Hello"}""", response.body)
+        assertEquals("""{"greeting":"Hello"}""", response.bodyText)
         assertEquals(JSON_CONTENT_TYPE, response.contentType)
         assertEquals(HttpStatus.OK, response.status)
     }

@@ -67,10 +67,10 @@ upstream or minted), which also tags every log line for that request.
 
 ## Status
 
-v0.3 — production trimmings: per-route metrics as ordinary systems (a new
-`OBSERVABILITY` phase; `GET /metrics`), TLS (`TlsConfig` with PEM files),
-and a structured-logging profile (`logback-json.xml`) — on top of v0.2's
-route DSL, typed JSON bodies, error components, timeouts, and graceful
-draining. Tests from unit to TLS-socket level, detekt + CI, JMH baseline
+v0.4 — the body model grew up: bytes-first responses, static file serving
+(layered path-traversal defense, `GET /static/index.html` in the demo), and
+HTTP/2 via ALPN with http/1.1 fallback — on top of v0.3's metrics/TLS/JSON
+logging and v0.2's DSL, typed bodies, error components, timeouts, and
+draining. Tests from unit to h2-over-TLS level, detekt + CI, JMH baseline
 (~2–3 µs framework overhead per request). See [ROADMAP.md](ROADMAP.md) for
 where this goes and [TODO.md](TODO.md) for the ledger of what's done.
