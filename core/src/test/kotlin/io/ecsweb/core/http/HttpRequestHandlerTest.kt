@@ -234,6 +234,27 @@ internal class HttpRequestHandlerTest {
     }
 
     @Test
+    fun `cookies are parsed from the wire request`() {
+        var seen: Map<String, String>? = null
+        val witness = object : System {
+            override val phase = ExecutionPhase.BUSINESS_LOGIC
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                seen = context.entities.singleOrNull()
+                    ?.let { context.world.get<io.ecsweb.core.http.HttpRequestComponent>(it)?.cookies }
+            }
+        }
+        val channel = channelWith(witness, EchoSystem())
+        val request = get("/")
+        request.headers()[HttpHeaderNames.COOKIE] = "format=html; session=abc123"
+
+        channel.writeInbound(request)
+        channel.readOutbound<FullHttpResponse>()?.release()
+
+        assertEquals(mapOf("format" to "html", "session" to "abc123"), seen)
+    }
+
+    @Test
     fun `connection-close request closes the channel after the response`() {
         val channel = channelWith(EchoSystem())
         val request = get("/")

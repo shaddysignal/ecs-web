@@ -5,6 +5,7 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpRequestComponent
 import io.ecsweb.core.http.HttpResponseComponent
@@ -59,15 +60,21 @@ class RouterSystem(
 }
 
 /**
- * Answers 404 for requests no route claimed. Runs in RESPONSE with default
- * priority; its filter (`without` RouteMatch and Response) makes it a no-op
- * whenever anyone else took responsibility.
+ * Declares 404 for requests no route claimed — as *data* (ADR 0036): it
+ * attaches an [ErrorComponent], and whatever error renderers the app
+ * registered (JSON, HTML, negotiated) present it like any other error.
+ *
+ * POST_PROCESSING, not RESPONSE, deliberately: the renderers live in
+ * RESPONSE, and a same-phase attach would be invisible to them until the
+ * barrier (the buffer-visibility rule, ADR 0011) — the error must be *on*
+ * the entity before the RESPONSE phase starts. By then any BUSINESS_LOGIC
+ * response is visible, so the `without` filter still yields to real answers.
  */
 class NotFoundSystem(override val priority: Int = 0) : System {
-    override val phase = ExecutionPhase.RESPONSE
+    override val phase = ExecutionPhase.POST_PROCESSING
     override val filter = EntityFilter(
         with = setOf(HttpRequestComponent::class),
-        without = setOf(RouteMatchComponent::class, HttpResponseComponent::class),
+        without = setOf(RouteMatchComponent::class, HttpResponseComponent::class, ErrorComponent::class),
     )
 
     override suspend fun execute(context: SystemContext) {
@@ -75,10 +82,7 @@ class NotFoundSystem(override val priority: Int = 0) : System {
             val request = context.world.get<HttpRequestComponent>(entity) ?: continue
             context.commands.attach(
                 entity,
-                HttpResponseComponent(
-                    status = HttpStatus.NOT_FOUND,
-                    body = "Not Found: ${request.method} ${request.path}\n",
-                ),
+                ErrorComponent(HttpStatus.NOT_FOUND, "Not Found: ${request.method} ${request.path}"),
             )
         }
     }

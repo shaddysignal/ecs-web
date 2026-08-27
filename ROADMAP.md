@@ -115,7 +115,27 @@ The goal: a small REST service is *pleasant*, not just possible.
 - SSE moved to v0.6 (user decision — deserves an unhurried coroutines-Flow
   pass).
 
-## v0.6 — Live responses
+## v0.6 — Rendering as a pipeline stage ✅ (2026-08-27; user-driven theme)
+
+The user's design questions (why is the error renderer's format welded to
+its slot? how would a cookie pick the response format?) re-scoped this
+version; SSE moved to v0.7.
+
+- [x] **`ErrorRenderer` strategy**: slot/scope/format as independent
+  constructor axes; framework-provided JSON + HTML renderers →
+  [ADR 0035](docs/decisions/0035-error-renderer-strategy.md)
+- [x] **Compute/render split (opt-in)**: result components + renderer
+  systems; fused style stays legal →
+  [ADR 0036](docs/decisions/0036-rendering-pipeline.md)
+- [x] **Format negotiation**: param → cookie → Accept → default, decided
+  once, dispatched via marker types (value→type promotion)
+- [x] **Cookie parsing** on `HttpRequestComponent` (Netty decoder, lazy)
+- [x] **404 became data**: `NotFoundSystem` attaches `ErrorComponent` from
+  POST_PROCESSING (buffer-visibility forced the phase move) — 404s now
+  negotiate like every error
+- [x] **XSS discipline**: `htmlEscape` + attack tests on both HTML renderers
+
+## v0.7 — Live responses
 
 - **`Chunks(Flow<ByteArray>)` body variant + SSE helper**: per-event flush,
   client-disconnect cancellation — the coroutines-Flow deep dive.

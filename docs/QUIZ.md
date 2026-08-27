@@ -1087,6 +1087,81 @@ nothing can be later than the maximum. Constants claiming extremes steal
 composition space — leave room above and below.
 </details>
 
+## ADR 0035 — ErrorRenderer strategy
+
+**Q106.** ADR 0034 rejected a render lambda on `ErrorComponent`; ADR 0035
+added a renderer lambda to `ErrorRenderingSystem`. Why is one wrong and the
+other fine?
+
+<details><summary>Answer</summary>
+The rejected version put behavior <em>inside data</em> (ADR 0009's line).
+The strategy version parameterizes a <em>system</em> at construction —
+behavior stays in the system layer, same shape as
+<code>StaticFileSystem(root)</code>.
+</details>
+
+**Q107.** After ADR 0035, `ErrorRenderingSystem` has three independent
+constructor axes. Name them and what each controls.
+
+<details><summary>Answer</summary>
+<code>priority</code> — the slot (who wins by buffer order);
+<code>filter</code> — the scope (which entities it renders, e.g. narrowed by
+markers); <code>renderer</code> — the format. Unwelding them turned ADR
+0034's hand-written custom system into one constructor call.
+</details>
+
+## ADR 0036 — The rendering pipeline
+
+**Q108.** Filters can't express "the client asked for HTML" directly. What's
+the technique, and where had the framework used it before?
+
+<details><summary>Answer</summary>
+Promote the value to a type: a negotiation system decides once and attaches
+a marker component (<code>HtmlRequested</code>); renderers filter on the
+type. Same move as ADR 0034's route markers — the general ECS answer to
+dispatching on a value.
+</details>
+
+**Q109.** Why must format negotiation happen in an early phase rather than
+inside each renderer?
+
+<details><summary>Answer</summary>
+Renderers select <em>by filter</em>, and filters are evaluated from the
+attached markers — so the decision must be on the entity before RESPONSE.
+Deciding once also gives one precedence order (param → cookie → Accept →
+default) instead of per-renderer drift.
+</details>
+
+**Q110.** Moving `NotFoundSystem` from RESPONSE to POST_PROCESSING was forced
+by which rule, and what did the move buy?
+
+<details><summary>Answer</summary>
+Buffer visibility (ADR 0011/Q7): its <code>ErrorComponent</code> attach
+would be invisible to same-phase renderers until the barrier. One phase
+earlier, the error is on the entity when RESPONSE starts — and 404s became
+ordinary negotiated errors (JSON or HTML) instead of hardcoded text.
+</details>
+
+**Q111.** Why do both response styles — fused compute+render and
+result+renderer — remain legal?
+
+<details><summary>Answer</summary>
+The split costs ceremony (a result component + renderer systems per
+endpoint) and pays only where presentation varies. Single-representation
+endpoints (health, JSON-only APIs) keep the fused style; negotiation-aware
+endpoints opt into the split.
+</details>
+
+**Q112.** Name the two places request-derived text now flows into HTML, and
+the standing rule.
+
+<details><summary>Answer</summary>
+<code>GreetingHtmlRenderer</code> (the name from the path) and
+<code>ErrorRenderers.HTML</code> (messages embedding paths/params). Rule:
+anything echoing request-derived strings into markup passes through
+<code>htmlEscape</code> — reflected XSS is one unescaped message away.
+</details>
+
 ---
 
 ## Quiz history

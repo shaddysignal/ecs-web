@@ -39,6 +39,8 @@ internal class RouterSystemTest {
             register(RouterSystem(routes.toList()))
             register(UserSystem())
             register(NotFoundSystem())
+            // NotFound now declares ErrorComponent data (ADR 0036) — someone must render it.
+            register(io.ecsweb.core.http.ErrorRenderingSystem())
             extra.forEach(::register)
         }
         return RequestProcessor(pipeline)

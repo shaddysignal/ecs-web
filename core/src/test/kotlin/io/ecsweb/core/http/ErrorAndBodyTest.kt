@@ -44,32 +44,38 @@ internal class ErrorRenderingTest {
 
     @Test
     fun `a marker-filtered renderer above RENDER_LAST overrides the default`() = runBlocking {
-        val htmlRenderer = object : System {
-            override val phase = ExecutionPhase.RESPONSE
-            override val priority = ErrorRenderingSystem.RENDER_LAST + 1_000 // ADR 0034
-            override val filter = EntityFilter(
-                with = setOf(ErrorComponent::class, HttpRequestComponent::class),
-            )
-            override suspend fun execute(context: SystemContext) {
-                for (entity in context.entities) {
-                    val error = context.world.get<ErrorComponent>(entity) ?: continue
-                    context.commands.attach(
-                        entity,
-                        HttpResponseComponent(error.status, "text/html", "<h1>${error.message}</h1>"),
-                    )
-                }
-            }
-        }
+        // ADR 0035: what used to need a hand-written system is one constructor call.
         val pipeline = SystemPipeline().apply {
             register(erroringSystem(ExecutionPhase.VALIDATION, ErrorComponent(HttpStatus.NOT_FOUND, "gone")))
             register(ErrorRenderingSystem()) // default JSON renderer
-            register(htmlRenderer)
+            register(
+                ErrorRenderingSystem(
+                    priority = ErrorRenderingSystem.RENDER_LAST + 1_000, // ADR 0034
+                    filter = EntityFilter(with = setOf(ErrorComponent::class, HttpRequestComponent::class)),
+                    renderer = ErrorRenderers.HTML,
+                ),
+            )
         }
 
         val response = RequestProcessor(pipeline).process(testRequest("/x"))
 
-        assertEquals("text/html", response.contentType, "the custom renderer must win by buffer order")
-        assertEquals("<h1>gone</h1>", response.bodyText)
+        assertEquals("text/html; charset=utf-8", response.contentType, "the custom renderer must win by buffer order")
+        assertTrue("<h1>404</h1>" in response.bodyText)
+        assertTrue("gone" in response.bodyText)
+    }
+
+    @Test
+    fun `the html error renderer escapes request-derived text`() = runBlocking {
+        val hostile = ErrorComponent(HttpStatus.NOT_FOUND, "No such file: <script>alert(1)</script>")
+        val pipeline = SystemPipeline().apply {
+            register(erroringSystem(ExecutionPhase.VALIDATION, hostile))
+            register(ErrorRenderingSystem(renderer = ErrorRenderers.HTML))
+        }
+
+        val response = RequestProcessor(pipeline).process(testRequest("/x"))
+
+        assertTrue("&lt;script&gt;" in response.bodyText, "markup must arrive escaped")
+        assertTrue("<script>" !in response.bodyText, "unescaped reflection would be XSS")
     }
 
     @Test

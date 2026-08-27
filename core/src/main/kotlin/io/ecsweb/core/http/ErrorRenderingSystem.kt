@@ -4,26 +4,34 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 /**
- * Renders any [ErrorComponent] into a JSON error response (ADR 0022).
+ * Renders any [ErrorComponent] into a response via [renderer] (ADR 0022,
+ * reshaped by ADR 0035: the render *format* is a constructor strategy, so the
+ * slot and the format are independent).
  *
  * Default priority is [RENDER_LAST]: within the RESPONSE phase its command
  * buffer applies after everyone else's, so an error always wins over a
- * success response another system attached — with no special mechanism
- * beyond attach-replaces (ADR 0008/0014).
+ * success response another system attached. Register additional instances
+ * with a marker-narrowed [filter] and a priority above [RENDER_LAST] for
+ * per-route/per-format rendering (ADR 0034) — no subclassing needed:
  *
- * Registered by the application like any system; the framework never sneaks
- * systems into a pipeline (ADR 0018).
+ * ```
+ * register(ErrorRenderingSystem())                                  // JSON default
+ * register(ErrorRenderingSystem(
+ *     priority = ErrorRenderingSystem.RENDER_LAST + 1_000,
+ *     filter = EntityFilter(with = setOf(ErrorComponent::class, HtmlRequested::class)),
+ *     renderer = ErrorRenderers.HTML,
+ * ))
+ * ```
  */
 class ErrorRenderingSystem(
     override val priority: Int = RENDER_LAST,
+    override val filter: EntityFilter = EntityFilter(with = setOf(ErrorComponent::class)),
+    private val renderer: ErrorRenderer = ErrorRenderers.JSON,
 ) : System {
     override val phase = ExecutionPhase.RESPONSE
-    override val filter = EntityFilter(with = setOf(ErrorComponent::class))
 
     override suspend fun execute(context: SystemContext) {
         for (entity in context.entities) {
@@ -31,11 +39,7 @@ class ErrorRenderingSystem(
             if (error.cause != null) {
                 logger.warn("Request failed: {} {}", error.status, error.message, error.cause)
             }
-            val body = buildJsonObject {
-                put("status", error.status.code)
-                put("message", error.message)
-            }
-            context.commands.attach(entity, jsonResponse(body, error.status))
+            context.commands.attach(entity, renderer.render(error))
         }
     }
 

@@ -3,6 +3,7 @@ package io.ecsweb.core.http
 import io.ecsweb.core.ecs.Component
 import io.netty.handler.codec.http.FullHttpRequest
 import io.netty.handler.codec.http.QueryStringDecoder
+import io.netty.handler.codec.http.cookie.ServerCookieDecoder
 import java.nio.charset.StandardCharsets
 
 /**
@@ -24,6 +25,21 @@ data class HttpRequestComponent(
 
     /** First value of [name], or null — the common single-value case. */
     fun queryParam(name: String): String? = queryParams[name]?.firstOrNull()
+
+    /**
+     * Cookies from the `Cookie` header, parsed lazily on first access
+     * (ADR 0036) via Netty's decoder — cookie syntax is another thing not
+     * worth hand-rolling (ADR 0014's rule). Duplicate names keep the first.
+     */
+    val cookies: Map<String, String> by lazy {
+        headers["cookie"]
+            ?.let { header ->
+                ServerCookieDecoder.LAX.decode(header).associate { it.name() to it.value() }
+            }
+            ?: emptyMap()
+    }
+
+    fun cookie(name: String): String? = cookies[name]
 
     internal companion object {
         /**

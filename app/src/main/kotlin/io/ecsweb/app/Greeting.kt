@@ -11,18 +11,24 @@ import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.jsonBodyOrNull
 import io.ecsweb.core.http.jsonResponse
+import io.ecsweb.core.http.render.HtmlRequested
+import io.ecsweb.core.http.render.JsonRequested
+import io.ecsweb.core.http.render.htmlEscape
 import kotlinx.serialization.Serializable
 
 /** Attached by the router when a greet route matches — a typed "do X" request. */
 data class GreetRequest(val name: String) : Component
 
-/** Same intent, JSON flavor, for the /api route. */
-data class ApiGreetRequest(val name: String) : Component
+/**
+ * The computed outcome, as pure domain data (ADR 0036): the business system
+ * decides *what* to say, renderer systems decide how it looks.
+ */
+data class GreetingResult(val greeting: String, val name: String) : Component
 
 @Serializable
 data class GreetingDto(val greeting: String, val name: String)
 
-/** Feature systems never see URLs — they filter on the typed component. */
+/** Computes only — no rendering, no format knowledge. */
 class GreetingSystem : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
     override val priority = 0
@@ -31,20 +37,42 @@ class GreetingSystem : System {
     override suspend fun execute(context: SystemContext) {
         for (entity in context.entities) {
             val greet = context.world.get<GreetRequest>(entity) ?: continue
-            context.commands.attach(entity, HttpResponseComponent(body = "Hello, ${greet.name}!\n"))
+            context.commands.attach(entity, GreetingResult("Hello", greet.name))
         }
     }
 }
 
-class ApiGreetingSystem : System {
-    override val phase = ExecutionPhase.BUSINESS_LOGIC
+/** Renders greeting results for clients that negotiated JSON (ADR 0036). */
+class GreetingJsonRenderer : System {
+    override val phase = ExecutionPhase.RESPONSE
     override val priority = 0
-    override val filter = EntityFilter(with = setOf(ApiGreetRequest::class))
+    override val filter = EntityFilter(with = setOf(GreetingResult::class, JsonRequested::class))
 
     override suspend fun execute(context: SystemContext) {
         for (entity in context.entities) {
-            val greet = context.world.get<ApiGreetRequest>(entity) ?: continue
-            context.commands.attach(entity, jsonResponse(GreetingDto("Hello", greet.name)))
+            val result = context.world.get<GreetingResult>(entity) ?: continue
+            context.commands.attach(entity, jsonResponse(GreetingDto(result.greeting, result.name)))
+        }
+    }
+}
+
+/** Same result, HTML presentation — selected purely by filter, no branching. */
+class GreetingHtmlRenderer : System {
+    override val phase = ExecutionPhase.RESPONSE
+    override val priority = 0
+    override val filter = EntityFilter(with = setOf(GreetingResult::class, HtmlRequested::class))
+
+    override suspend fun execute(context: SystemContext) {
+        for (entity in context.entities) {
+            val result = context.world.get<GreetingResult>(entity) ?: continue
+            val safeName = htmlEscape(result.name) // request-derived → escape (XSS)
+            context.commands.attach(
+                entity,
+                HttpResponseComponent(
+                    contentType = "text/html; charset=utf-8",
+                    body = "<!doctype html><html><body><h1>${result.greeting}, $safeName!</h1></body></html>\n",
+                ),
+            )
         }
     }
 }
@@ -56,9 +84,9 @@ data object CreateGreeting : Component
 data class CreateGreetingDto(val name: String)
 
 /**
- * Demonstrates the v0.2 failure path: malformed body → ErrorComponent → 400
- * rendered by ErrorRenderingSystem; the system itself never throws for
- * client mistakes (ADR 0022).
+ * The fused style, kept deliberately (ADR 0036: both styles coexist) — an
+ * API endpoint with exactly one representation gains nothing from the
+ * result/renderer split, so it computes and renders in one system.
  */
 class CreateGreetingSystem : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC

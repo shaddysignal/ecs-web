@@ -1,10 +1,15 @@
 package io.ecsweb.app
 
+import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.http.ErrorComponent
+import io.ecsweb.core.http.ErrorRenderers
 import io.ecsweb.core.http.ErrorRenderingSystem
 import io.ecsweb.core.http.HttpServer
 import io.ecsweb.core.http.files.StaticFileRequest
 import io.ecsweb.core.http.files.StaticFileSystem
+import io.ecsweb.core.http.render.FormatNegotiationSystem
+import io.ecsweb.core.http.render.HtmlRequested
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 import io.ecsweb.core.http.metrics.MetricsEndpointSystem
@@ -29,7 +34,6 @@ fun main() {
         get("/health") { HealthRequest }
         get("/metrics") { MetricsRequest }
         group("/api") {
-            get("/greet/{name}") { ApiGreetRequest(it.param("name") ?: "World") }
             post("/greet") { CreateGreeting }
         }
         // The DSL is plain Kotlin — routes can be conditional data.
@@ -40,14 +44,24 @@ fun main() {
 
     val metrics = MetricsRegistry()
     val pipeline = SystemPipeline().apply {
+        register(FormatNegotiationSystem())
         register(RouterSystem(appRoutes))
         register(GreetingSystem())
-        register(ApiGreetingSystem())
         register(CreateGreetingSystem())
         register(HealthSystem())
         register(MetricsEndpointSystem(metrics))
         staticRoot?.let { register(StaticFileSystem(it)) }
-        register(ErrorRenderingSystem())
+        // Renderers: result components become responses per negotiated format.
+        register(GreetingJsonRenderer())
+        register(GreetingHtmlRenderer())
+        register(ErrorRenderingSystem()) // JSON default
+        register(
+            ErrorRenderingSystem(       // HTML errors when the client negotiated HTML
+                priority = ErrorRenderingSystem.RENDER_LAST + 1_000,
+                filter = EntityFilter(with = setOf(ErrorComponent::class, HtmlRequested::class)),
+                renderer = ErrorRenderers.HTML,
+            ),
+        )
         register(NotFoundSystem())
         register(MetricsRecordingSystem(metrics))
     }

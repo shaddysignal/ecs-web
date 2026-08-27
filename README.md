@@ -51,12 +51,13 @@ needed, auto-downloads Java 21 for itself (see
 
 ```sh
 ./gradlew :app:run
-curl http://localhost:8080/greet/You        # → Hello, You!
-curl http://localhost:8080/api/greet/You    # → {"greeting":"Hello","name":"You"}
-curl http://localhost:8080/health           # → {"status":"ok"}
-curl http://localhost:8080/nope             # → 404, from a system filtering on absence
-curl -X POST -d '{"name":"You"}' http://localhost:8080/api/greet   # → 201
-curl -X POST -d '{oops'          http://localhost:8080/api/greet   # → 400 {"status":400,...}
+curl http://localhost:8080/greet/You                    # → {"greeting":"Hello","name":"You"}
+curl 'http://localhost:8080/greet/You?format=html'      # → <h1>Hello, You!</h1> (param, cookie,
+curl -H 'Accept: text/html' localhost:8080/greet/You    #    or Accept all switch the renderer)
+curl http://localhost:8080/nope                         # → {"status":404,...} — negotiated too
+curl -H 'Accept: text/html' localhost:8080/nope         # → HTML 404 page
+curl -X POST -d '{"name":"You"}' localhost:8080/api/greet  # → 201
+curl -X POST -d '{oops'          localhost:8080/api/greet  # → 400 {"status":400,...}
 ```
 
 Each request spawns a `World` with one entity. Routes don't have handlers —
