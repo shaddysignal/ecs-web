@@ -2,6 +2,9 @@ plugins {
     // Apply the shared build logic from a convention plugin.
     // The shared code is located in `buildSrc/src/main/kotlin/kotlin-jvm.gradle.kts`.
     id("buildsrc.convention.kotlin-jvm")
+    // ADR 0019's rule — the plugin goes where @Serializable classes live —
+    // now includes core's own test DTOs.
+    alias(libs.plugins.kotlinPluginSerialization)
     // JMH benchmarks under src/jmh (ADR 0017): ./gradlew :core:jmh
     alias(libs.plugins.jmh)
 }

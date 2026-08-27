@@ -55,6 +55,8 @@ curl http://localhost:8080/greet/You        # → Hello, You!
 curl http://localhost:8080/api/greet/You    # → {"greeting":"Hello","name":"You"}
 curl http://localhost:8080/health           # → {"status":"ok"}
 curl http://localhost:8080/nope             # → 404, from a system filtering on absence
+curl -X POST -d '{"name":"You"}' http://localhost:8080/api/greet   # → 201
+curl -X POST -d '{oops'          http://localhost:8080/api/greet   # → 400 {"status":400,...}
 ```
 
 Each request spawns a `World` with one entity. Routes don't have handlers —
@@ -65,7 +67,9 @@ upstream or minted), which also tags every log line for that request.
 
 ## Status
 
-v0.1 — the walking skeleton, complete: routing, JSON, correlation ids, tests
-from unit to socket level, detekt + CI, and a JMH baseline (~2–3 µs framework
+v0.2 — ergonomics complete on top of the v0.1 skeleton: route DSL with
+groups, typed JSON request bodies, error components (client mistakes → 4xx,
+never stack traces), request timeouts, and graceful shutdown draining. Tests
+from unit to socket level, detekt + CI, JMH baseline (~2–3 µs framework
 overhead per request). See [ROADMAP.md](ROADMAP.md) for where this goes and
 [TODO.md](TODO.md) for the ledger of what's done.

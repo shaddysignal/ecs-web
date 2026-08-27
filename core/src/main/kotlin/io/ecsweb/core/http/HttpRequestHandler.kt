@@ -69,6 +69,10 @@ internal class HttpRequestHandler(
         // valueOf supplies standard reason phrases for known codes.
         val nettyStatus = HttpResponseStatus.valueOf(response.status.code)
         val nettyResponse = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, nettyStatus, content)
+        // Component headers first; the framework-owned ones after, so they win.
+        for (name in response.headers.names()) {
+            nettyResponse.headers().set(name, response.headers.getAll(name))
+        }
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
         nettyResponse.headers()[REQUEST_ID_HEADER] = correlationId
         HttpUtil.setContentLength(nettyResponse, content.readableBytes().toLong())

@@ -1,5 +1,8 @@
 package io.ecsweb.core.http
 
+import io.ecsweb.core.ecs.ExecutionPhase
+import io.ecsweb.core.ecs.System
+import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
 import java.net.HttpURLConnection
 import java.net.URI
@@ -8,8 +11,53 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.fail
+import kotlinx.coroutines.delay
+
+private class SlowEchoSystem(private val delayMillis: Long) : System {
+    override val phase = ExecutionPhase.RESPONSE
+    override val priority = 0
+
+    override suspend fun execute(context: SystemContext) {
+        delay(delayMillis)
+        for (entity in context.entities) {
+            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
+            val name = request.queryParam("name") ?: "World"
+            context.commands.attach(entity, HttpResponseComponent(body = "Hello, $name!\n"))
+        }
+    }
+}
 
 internal class HttpServerE2ETest {
+
+    @Test
+    fun `close drains an in-flight request instead of killing it`() {
+        val pipeline = SystemPipeline()
+        pipeline.register(SlowEchoSystem(delayMillis = 400))
+        val server = HttpServer(pipeline)
+        val serverThread = thread(isDaemon = true) { server.start(0) }
+
+        var port: Int? = null
+        repeat(100) {
+            port = server.port
+            if (port != null) return@repeat
+            Thread.sleep(50)
+        }
+        assertNotNull(port, "server did not bind within 5s")
+
+        var body: String? = null
+        val client = thread {
+            val connection = URI("http://127.0.0.1:$port/greet?name=drain").toURL()
+                .openConnection() as HttpURLConnection
+            connection.readTimeout = 5_000
+            body = connection.inputStream.readBytes().decodeToString()
+        }
+        Thread.sleep(150) // let the request reach the slow system
+        server.close()    // must drain, not cancel
+        client.join(5_000)
+        serverThread.join(5_000)
+
+        assertEquals("Hello, drain!\n", body, "in-flight request must complete during drain")
+    }
 
     @Test
     fun `serves a request end to end over a real socket`() {

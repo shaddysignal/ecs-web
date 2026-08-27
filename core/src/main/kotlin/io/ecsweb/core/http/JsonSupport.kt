@@ -1,9 +1,26 @@
 package io.ecsweb.core.http
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 const val JSON_CONTENT_TYPE: String = "application/json; charset=utf-8"
+
+/**
+ * Decodes the request body as [T]. Throws on malformed input — prefer
+ * [jsonBodyOrNull] in systems, pairing null with an [ErrorComponent] so the
+ * client gets a 400 instead of the pipeline failing with a 500 (ADR 0022).
+ */
+inline fun <reified T> HttpRequestComponent.jsonBody(): T = Json.decodeFromString(body)
+
+/** Decodes the request body as [T], or null when the body isn't valid [T]. */
+inline fun <reified T> HttpRequestComponent.jsonBodyOrNull(): T? = try {
+    Json.decodeFromString<T>(body)
+} catch (@Suppress("SwallowedException") e: SerializationException) {
+    null // the null IS the signal; the caller decides how to answer the client
+} catch (@Suppress("SwallowedException") e: IllegalArgumentException) {
+    null // thrown when the JSON is valid but not a valid T
+}
 
 /**
  * Builds an [HttpResponseComponent] with [value] serialized as JSON (ADR 0019).

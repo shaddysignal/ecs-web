@@ -134,6 +134,37 @@ internal class HttpRequestHandlerTest {
     }
 
     @Test
+    fun `component response headers reach the wire, framework headers win`() {
+        val respond = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                context.entities.forEach {
+                    context.commands.attach(
+                        it,
+                        HttpResponseComponent(
+                            contentType = "text/plain",
+                            headers = io.ecsweb.core.http.HttpHeaders.of(
+                                "Cache-Control" to "no-store",
+                                "Content-Type" to "evil/override", // must lose to the contentType field
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        val channel = channelWith(respond)
+
+        channel.writeInbound(get("/"))
+        val response = channel.readOutbound<FullHttpResponse>()
+
+        assertNotNull(response)
+        assertEquals("no-store", response.headers()["cache-control"])
+        assertEquals("text/plain", response.headers()["content-type"])
+        response.release()
+    }
+
+    @Test
     fun `connection-close request closes the channel after the response`() {
         val channel = channelWith(EchoSystem())
         val request = get("/")

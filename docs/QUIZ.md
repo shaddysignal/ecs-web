@@ -705,6 +705,107 @@ meet. Asserting on the Netty side verifies the conversion, which
 framework-typed assertions couldn't see.
 </details>
 
+## ADR 0022 — The failure path
+
+**Q70.** The framework now has two error channels. What's the rule for
+choosing, and what does each produce?
+
+<details><summary>Answer</summary>
+Whose fault is it? Server defect → throw (fail-fast, buffers discarded, 500).
+Client/domain failure → attach <code>ErrorComponent</code> and keep going
+(rendered as a 4xx/5xx JSON body by <code>ErrorRenderingSystem</code>).
+</details>
+
+**Q71.** How does an error overrule a success response another system already
+attached — what two existing mechanisms combine, and what new mechanism was
+added?
+
+<details><summary>Answer</summary>
+Attach-replaces (one component per type, ADR 0008) + deterministic buffer
+application order (ADR 0011): the renderer runs at <code>Int.MAX_VALUE</code>
+priority, so its buffer applies last. New mechanism added: none — that's the
+point.
+</details>
+
+**Q72.** Why does `jsonBodyOrNull` return null instead of a Result or sealed
+outcome?
+
+<details><summary>Answer</summary>
+Consistency with the codebase's nullable-fetch idiom
+(<code>world.get</code>, <code>queryParam</code>): one convention everywhere;
+the caller pairs null with an <code>ErrorComponent</code> of their choosing.
+</details>
+
+## ADR 0023 — Deadlines & draining
+
+**Q73.** `RequestProcessor` catches `TimeoutCancellationException` but
+rethrows plain `CancellationException`. Why is the distinction load-bearing?
+
+<details><summary>Answer</summary>
+The timeout subtype is <em>our</em> deadline → 503. Plain
+CancellationException means something outside (shutdown) cancelled the
+request — swallowing it would make requests unkillable during shutdown and
+break structured concurrency.
+</details>
+
+**Q74.** During graceful shutdown, where does the server find the list of
+in-flight requests?
+
+<details><summary>Answer</summary>
+It doesn't keep one: every request coroutine is a child of the scope's
+SupervisorJob, so <code>job.children</code> — the structured-concurrency
+tree itself — is the registry. Join them (bounded by drainTimeout), then
+cancel stragglers.
+</details>
+
+**Q75.** Why is the drain timeout (15s) deliberately longer than the request
+timeout (10s)?
+
+<details><summary>Answer</summary>
+So the request deadline fires first: an in-flight slow request resolves with
+a clean 503 inside the drain window rather than being hard-cancelled by the
+drain giving up.
+</details>
+
+**Q76.** Why does closing the server socket first not break in-flight
+requests?
+
+<details><summary>Answer</summary>
+The listening socket only <em>accepts</em>; established child connections
+are separate channels and keep working — stop-accepting and draining are
+independent steps.
+</details>
+
+## ADR 0024 — Ergonomics
+
+**Q77.** The routes DSL is governed by one hard rule. What is it and why?
+
+<details><summary>Answer</summary>
+It adds no semantics — it only builds the same <code>List&lt;Route&gt;</code>
+(order preserved, groups are prefix concatenation). A DSL that only reshapes
+data can't drift from the model; one that adds behavior is a second API to
+learn and test.
+</details>
+
+**Q78.** A system sets a `Content-Type` response *header* and a different
+`contentType` field value. What reaches the wire, and why?
+
+<details><summary>Answer</summary>
+The field. The transport writes component headers first and framework-owned
+headers (contentType, correlation id) after — typed fields beat stringly
+headers by construction.
+</details>
+
+**Q79.** Adding `@Serializable` DTOs to core's tests failed at *runtime*, not
+compile time. Why?
+
+<details><summary>Answer</summary>
+The serialization compiler plugin wasn't applied in core (it lived only
+where @Serializable classes previously existed — app). Without it no
+serializer is generated, and the lookup fails at runtime with
+SerializationException.
+</details>
+
 ---
 
 ## Quiz history

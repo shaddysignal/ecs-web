@@ -41,22 +41,29 @@ components → JSON responses → correlation ids in logs and headers. Quality
 floor: 42 tests (unit → EmbeddedChannel → real socket), detekt, CI, JMH
 baseline (~2.2–2.6 µs framework overhead per request). Seventeen ADRs.
 
-## v0.2 — Ergonomics & requests-in-full
+## v0.2 — Ergonomics & requests-in-full ✅ (2026-08-27)
 
 The goal: a small REST service is *pleasant*, not just possible.
 
-- **Typed request bodies**: `jsonBody<T>()` on the request component;
-  malformed JSON → 400 via an error component, not an exception.
-- **Response headers** on `HttpResponseComponent` (cookies, cache-control,
-  redirects need them).
-- **Error components**: `ErrorComponent` + a RESPONSE-phase system rendering
-  it — the "error page overrules half-built response" flow ADR 0014 sketched,
-  and per-route error mapping.
-- **Request timeouts**: cancellation-based deadline around the pipeline —
-  the first real consumer of coroutine cancellation end-to-end.
-- **Graceful shutdown draining**: stop accepting, let in-flight requests
-  finish (bounded), then close — `close()` currently cancels them.
-- **Route groups / DSL sugar** once route lists get long enough to hurt.
+- [x] **Typed request bodies**: `jsonBody<T>()` / `jsonBodyOrNull<T>()`;
+  malformed JSON → 400 via an error component, never an exception →
+  [ADR 0022](docs/decisions/0022-error-components-and-typed-bodies.md)
+- [x] **Response headers** on `HttpResponseComponent`; framework-owned
+  headers (contentType, correlation id) win over component entries →
+  [ADR 0024](docs/decisions/0024-response-headers-and-route-dsl.md)
+- [x] **Error components**: `ErrorComponent` + `ErrorRenderingSystem`
+  (renders last, wins by buffer order — zero new mechanism) →
+  [ADR 0022](docs/decisions/0022-error-components-and-typed-bodies.md);
+  per-route error mapping deferred to v0.3
+- [x] **Request timeouts**: `withTimeout` deadline, 503, the
+  `TimeoutCancellationException`-vs-`CancellationException` distinction →
+  [ADR 0023](docs/decisions/0023-deadlines-and-draining.md)
+- [x] **Graceful shutdown draining**: stop accepting → join
+  `SupervisorJob.children` (bounded) → cancel stragglers →
+  [ADR 0023](docs/decisions/0023-deadlines-and-draining.md)
+- [x] **Route groups / DSL** (`routes { group("/api") { … } }`) — sugar with
+  the no-new-semantics rule →
+  [ADR 0024](docs/decisions/0024-response-headers-and-route-dsl.md)
 
 ## v0.3 — Production trimmings
 

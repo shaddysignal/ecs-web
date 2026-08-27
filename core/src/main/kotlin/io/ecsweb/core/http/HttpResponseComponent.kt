@@ -12,4 +12,10 @@ data class HttpResponseComponent(
     val status: HttpStatus = HttpStatus.OK,
     val contentType: String = "text/plain; charset=utf-8",
     val body: String = "",
+    /**
+     * Extra response headers (cookies, cache-control, Location…). The
+     * [contentType] field and the correlation id header always win over
+     * entries here — the transport writes them last (ADR 0024).
+     */
+    val headers: HttpHeaders = HttpHeaders.EMPTY,
 ) : Component

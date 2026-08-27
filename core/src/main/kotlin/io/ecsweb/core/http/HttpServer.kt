@@ -8,10 +8,16 @@ import io.netty.channel.ChannelOption
 import io.netty.handler.logging.LogLevel
 import io.netty.handler.logging.LoggingHandler
 import java.net.InetSocketAddress
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 
 /**
@@ -22,12 +28,18 @@ import org.slf4j.LoggerFactory
  * pipeline work never occupies an event-loop thread.
  *
  * [start] blocks until [close] is called (from another thread, a shutdown
- * hook, or `use`). The framework installs no shutdown hook itself — that's
- * the application's call.
+ * hook, or `use`). [close] drains gracefully (ADR 0023): stop accepting,
+ * give in-flight requests up to [drainTimeout] to finish, then cancel the
+ * stragglers. The framework installs no shutdown hook itself — that's the
+ * application's call.
  */
-class HttpServer(pipeline: SystemPipeline) : AutoCloseable {
+class HttpServer(
+    pipeline: SystemPipeline,
+    requestTimeout: Duration = RequestProcessor.DEFAULT_TIMEOUT,
+    private val drainTimeout: Duration = DEFAULT_DRAIN_TIMEOUT,
+) : AutoCloseable {
 
-    private val processor = RequestProcessor(pipeline)
+    private val processor = RequestProcessor(pipeline, requestTimeout)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val transport = TransportProvider.produce()
     private val parentGroup = transport.newParentGroup()
@@ -65,14 +77,35 @@ class HttpServer(pipeline: SystemPipeline) : AutoCloseable {
     }
 
     override fun close() {
+        // Order matters (ADR 0023): stop accepting, drain, then tear down.
+        serverChannel?.close()?.syncUninterruptibly()
+        drainInFlight()
         scope.cancel()
-        serverChannel?.close()
         childGroup.shutdownGracefully()
         parentGroup.shutdownGracefully()
     }
 
+    private fun drainInFlight() {
+        // Every request coroutine is a child of the scope's SupervisorJob —
+        // the supervision tree doubles as the in-flight request registry.
+        val inFlight = scope.coroutineContext.job.children.toList()
+        if (inFlight.isEmpty()) return
+
+        logger.info("Draining {} in-flight request(s), up to {}", inFlight.size, drainTimeout)
+        val drained = runBlocking {
+            withTimeoutOrNull(drainTimeout) {
+                inFlight.joinAll()
+                true
+            }
+        } ?: false
+        if (!drained) {
+            logger.warn("Drain exceeded {}; cancelling remaining requests", drainTimeout)
+        }
+    }
+
     companion object {
         private const val SOCKET_BACKLOG = 128
+        val DEFAULT_DRAIN_TIMEOUT: Duration = 15.seconds
         private val logger = LoggerFactory.getLogger(HttpServer::class.java)
     }
 }
