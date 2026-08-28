@@ -92,6 +92,23 @@ internal class ErrorRenderingTest {
     }
 }
 
+internal class AccessLogTest {
+
+    @Test
+    fun `one line per request with method, path, status`() = runBlocking {
+        val lines = mutableListOf<String>()
+        val pipeline = SystemPipeline().apply {
+            register(EchoSystem())
+            register(AccessLogSystem(sink = lines::add))
+        }
+
+        RequestProcessor(pipeline).process(testRequest("/greet?name=x"))
+
+        assertEquals(1, lines.size)
+        assertTrue(lines[0].startsWith("GET /greet 200 "), "line was: ${lines[0]}")
+    }
+}
+
 internal class JsonBodyTest {
 
     @Test

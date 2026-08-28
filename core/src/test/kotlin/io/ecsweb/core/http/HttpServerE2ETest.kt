@@ -10,6 +10,7 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.coroutines.delay
 
@@ -28,6 +29,20 @@ private class SlowEchoSystem(private val delayMillis: Long) : System {
 }
 
 internal class HttpServerE2ETest {
+
+    private fun readSseTicks(port: Int, wanted: Int): Int =
+        java.net.Socket("127.0.0.1", port).use { socket ->
+            socket.getOutputStream().write(
+                "GET /events HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n".toByteArray(),
+            )
+            val reader = socket.getInputStream().bufferedReader()
+            var dataLines = 0
+            while (dataLines < wanted) {
+                val line = reader.readLine() ?: break
+                if (line.contains("data: tick")) dataLines++
+            }
+            dataLines
+        }
 
     @Test
     fun `close drains an in-flight request instead of killing it`() {
@@ -99,6 +114,59 @@ internal class HttpServerE2ETest {
             server.close()
             serverThread.join(5_000)
             root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `client disconnect cancels the sse producer flow`() {
+        val producerCancelled = java.util.concurrent.CountDownLatch(1)
+        val sseSystem = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                context.entities.forEach { entity ->
+                    context.commands.attach(
+                        entity,
+                        io.ecsweb.core.http.sse.sseResponse(
+                            kotlinx.coroutines.flow.flow {
+                                try {
+                                    var n = 0
+                                    while (true) {
+                                        emit(io.ecsweb.core.http.sse.SseEvent(data = "tick ${n++}"))
+                                        delay(50)
+                                    }
+                                } finally {
+                                    producerCancelled.countDown() // must fire on disconnect
+                                }
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        val pipeline = SystemPipeline().apply { register(sseSystem) }
+        val server = HttpServer(pipeline)
+        val serverThread = thread(isDaemon = true) { server.start(0) }
+
+        try {
+            var port: Int? = null
+            repeat(100) {
+                port = server.port
+                if (port != null) return@repeat
+                Thread.sleep(50)
+            }
+            assertNotNull(port)
+
+            val dataLines = readSseTicks(port!!, wanted = 2) // socket closes on return — the disconnect
+            assertEquals(2, dataLines, "the stream must actually stream")
+
+            assertTrue(
+                producerCancelled.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "socket close must cancel the producer flow (ADR 0048)",
+            )
+        } finally {
+            server.close()
+            serverThread.join(5_000)
         }
     }
 

@@ -3,6 +3,7 @@ package io.ecsweb.core.http.preset
 import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.http.AccessLogSystem
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.ErrorRenderer
 import io.ecsweb.core.http.ErrorRenderers
@@ -24,7 +25,7 @@ import org.slf4j.LoggerFactory
 /** The named, individually-overridable pieces of a standard pipeline (ADR 0045). */
 enum class PipelineSlot {
     CORS, NEGOTIATION, ROUTER, SESSION, AUTH_GUARD,
-    ERROR_RENDERING, HTML_ERROR_RENDERING, NOT_FOUND, METRICS_RECORDING,
+    ERROR_RENDERING, HTML_ERROR_RENDERING, NOT_FOUND, METRICS_RECORDING, ACCESS_LOG,
 }
 
 data class PipelineReport(
@@ -93,6 +94,7 @@ class StandardPipelineBuilder internal constructor() {
     var negotiation: Boolean = false
     var sessions: SessionStore? = null
     var metrics: MetricsRegistry? = null
+    var accessLog: Boolean = false
 
     /** Format of the default error renderer (the slot itself is always present). */
     var errorRenderer: ErrorRenderer = ErrorRenderers.JSON
@@ -175,6 +177,7 @@ class StandardPipelineBuilder internal constructor() {
         }
         slots[PipelineSlot.NOT_FOUND] = NotFoundSystem()
         metrics?.let { slots[PipelineSlot.METRICS_RECORDING] = MetricsRecordingSystem(it) }
+        if (accessLog) slots[PipelineSlot.ACCESS_LOG] = AccessLogSystem()
         return slots
     }
 

@@ -16,6 +16,7 @@ import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
 import io.netty.handler.codec.DateFormatter
+import io.netty.handler.codec.http.DefaultHttpContent
 import io.netty.handler.codec.http.LastHttpContent
 import io.netty.handler.codec.http.cookie.Cookie
 import io.netty.handler.codec.http.cookie.CookieHeaderNames
@@ -24,8 +25,10 @@ import io.netty.handler.codec.http.cookie.ServerCookieEncoder
 import io.netty.handler.stream.ChunkedNioFile
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.slf4j.MDCContext
 import org.slf4j.LoggerFactory
 
@@ -84,7 +87,17 @@ internal class HttpRequestHandler(
                     body = "Internal Server Error\n",
                 )
             }
-            writeResponse(ctx, Exchange(response, keepAlive, correlationId, headRequest))
+            try {
+                writeResponse(ctx, Exchange(response, keepAlive, correlationId, headRequest))
+            } catch (e: CancellationException) {
+                ctx.close() // a cancelled stream mid-write can't be completed coherently
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // Headers may already be on the wire (streaming) — no error
+                // response is possible; closing is the only honest signal.
+                logger.debug("Write failed for {} {}: {}", request.method, request.path, e.toString())
+                ctx.close()
+            }
         }
     }
 
@@ -96,14 +109,41 @@ internal class HttpRequestHandler(
         val headRequest: Boolean,
     )
 
-    private fun writeResponse(ctx: ChannelHandlerContext, exchange: Exchange) {
+    private suspend fun writeResponse(ctx: ChannelHandlerContext, exchange: Exchange) {
         val lastWrite = when (val body = exchange.response.body) {
             is ResponseBody.Bytes -> writeBytes(ctx, exchange, body)
             is ResponseBody.FileBody -> writeFile(ctx, exchange, body)
+            is ResponseBody.Chunks -> writeChunks(ctx, exchange, body)
         }
         if (!exchange.keepAlive) {
             lastWrite.addListener(ChannelFutureListener.CLOSE)
         }
+    }
+
+    /**
+     * Streams a live body (ADR 0048). Each chunk's write is *awaited* before
+     * the next is pulled from the flow — the socket's pace becomes the
+     * producer's pace (backpressure with no buffer bookkeeping). A client
+     * disconnect fails the pending write, which cancels this collection —
+     * and structured concurrency carries that cancellation into the
+     * producer's `flow { }` block.
+     */
+    private suspend fun writeChunks(
+        ctx: ChannelHandlerContext,
+        exchange: Exchange,
+        body: ResponseBody.Chunks,
+    ): ChannelFuture {
+        val nettyResponse = DefaultHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange))
+        fillHeaders(nettyResponse, exchange, contentLength = null) // chunked, length unknown
+        if (exchange.headRequest) {
+            ctx.write(nettyResponse)
+            return ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
+        }
+        ctx.writeAndFlush(nettyResponse).awaitWrite()
+        body.chunks.collect { chunk ->
+            ctx.writeAndFlush(DefaultHttpContent(Unpooled.wrappedBuffer(chunk))).awaitWrite()
+        }
+        return ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
     }
 
     private fun writeBytes(ctx: ChannelHandlerContext, exchange: Exchange, body: ResponseBody.Bytes): ChannelFuture {
@@ -142,7 +182,7 @@ internal class HttpRequestHandler(
         // valueOf supplies standard reason phrases for known codes.
         HttpResponseStatus.valueOf(exchange.response.status.code)
 
-    private fun fillHeaders(nettyResponse: HttpResponse, exchange: Exchange, contentLength: Long) {
+    private fun fillHeaders(nettyResponse: HttpResponse, exchange: Exchange, contentLength: Long?) {
         val response = exchange.response
         // Component headers first; the framework-owned ones after, so they win.
         for (name in response.headers.names()) {
@@ -157,8 +197,27 @@ internal class HttpRequestHandler(
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
         nettyResponse.headers()[REQUEST_ID_HEADER] = exchange.correlationId
         nettyResponse.headers()[HttpHeaderNames.DATE] = DateFormatter.format(java.util.Date()) // RFC 9110 SHOULD
-        HttpUtil.setContentLength(nettyResponse, contentLength)
+        if (contentLength != null) {
+            HttpUtil.setContentLength(nettyResponse, contentLength)
+        } else {
+            HttpUtil.setTransferEncodingChunked(nettyResponse, true) // streaming: length unknown
+        }
         HttpUtil.setKeepAlive(nettyResponse, exchange.keepAlive)
+    }
+
+    /**
+     * Suspends until Netty finishes this write; failure (client gone, channel
+     * closed) surfaces as an exception — which is what turns a disconnect
+     * into flow cancellation upstream.
+     */
+    private suspend fun ChannelFuture.awaitWrite(): Unit = suspendCancellableCoroutine { cont ->
+        addListener { future ->
+            if (future.isSuccess) {
+                cont.resume(Unit) { _, _, _ -> }
+            } else {
+                cont.resumeWithException(future.cause() ?: IllegalStateException("write failed"))
+            }
+        }
     }
 
     private fun ResponseCookie.toNetty(): Cookie = DefaultCookie(name, value).also {

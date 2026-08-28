@@ -41,6 +41,7 @@ class HttpResponseComponent(
         get() = when (body) {
             is ResponseBody.Bytes -> body.bytes.decodeToString()
             is ResponseBody.FileBody -> error("bodyText is undefined for a file body (${body.path})")
+            is ResponseBody.Chunks -> error("bodyText is undefined for a streaming body")
         }
 
     override fun toString(): String =

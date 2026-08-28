@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 internal class HttpRequestHandlerTest {
@@ -252,6 +253,43 @@ internal class HttpRequestHandlerTest {
         channel.readOutbound<FullHttpResponse>()?.release()
 
         assertEquals(mapOf("format" to "html", "session" to "abc123"), seen)
+    }
+
+    @Test
+    fun `a chunks body streams as chunked frames ending with last-content`() {
+        val respond = object : System {
+            override val phase = ExecutionPhase.RESPONSE
+            override val priority = 0
+            override suspend fun execute(context: SystemContext) {
+                context.entities.forEach {
+                    context.commands.attach(
+                        it,
+                        HttpResponseComponent(
+                            contentType = "text/event-stream",
+                            body = ResponseBody.Chunks(
+                                kotlinx.coroutines.flow.flowOf("one".toByteArray(), "two".toByteArray()),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        val channel = channelWith(respond)
+
+        channel.writeInbound(get("/stream"))
+
+        val head = channel.readOutbound<Any>()
+        assertTrue(head is io.netty.handler.codec.http.HttpResponse)
+        assertEquals("chunked", head.headers()["transfer-encoding"], "unknown length must stream chunked")
+        assertNull(head.headers()["content-length"])
+        val first = channel.readOutbound<io.netty.handler.codec.http.HttpContent>()
+        assertEquals("one", first.content().toString(java.nio.charset.StandardCharsets.UTF_8))
+        first.release()
+        val second = channel.readOutbound<io.netty.handler.codec.http.HttpContent>()
+        assertEquals("two", second.content().toString(java.nio.charset.StandardCharsets.UTF_8))
+        second.release()
+        val last = channel.readOutbound<Any>()
+        assertTrue(last is io.netty.handler.codec.http.LastHttpContent, "stream must terminate explicitly")
     }
 
     @Test

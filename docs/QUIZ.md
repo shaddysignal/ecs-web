@@ -1444,6 +1444,57 @@ Kotlin's labeled returns exit the <em>lambda</em>, not the construct; polls
 want a <code>while</code>.
 </details>
 
+## ADR 0048 — Live responses
+
+**Q140.** How does the transport get backpressure for streamed bodies with
+zero buffer bookkeeping?
+
+<details><summary>Answer</summary>
+Each chunk's Netty write future is awaited (a
+<code>suspendCancellableCoroutine</code> bridge) before the next chunk is
+pulled from the flow — the socket's pace becomes the producer's pace,
+because a cold flow computes only when collected.
+</details>
+
+**Q141.** Walk the chain from "client closes the socket" to "the producer's
+`finally` runs."
+
+<details><summary>Answer</summary>
+Close fails the pending write → <code>awaitWrite</code> resumes with the
+exception → the flow collection is cancelled → structured concurrency
+cancels the producer's <code>flow { }</code> coroutine → its
+<code>finally</code> executes. Pinned by a real-socket E2E test.
+</details>
+
+**Q142.** Why can an hour-long SSE stream coexist with the 10-second request
+deadline — and which timeout *does* threaten it?
+
+<details><summary>Answer</summary>
+<code>withTimeout</code> wraps only <code>pipeline.execute</code>; streaming
+happens after the processor returns, outside the deadline by construction.
+The threat is the wire idle timeout (all-idle 60s) — hence
+<code>SseEvent.keepAlive()</code> comments for quiet streams.
+</details>
+
+**Q143.** Why does a mid-stream failure close the connection instead of
+answering 500?
+
+<details><summary>Answer</summary>
+The status line and headers are already on the wire — HTTP has no way to
+retract them. Closing is the only honest signal; the 500 path exists only
+before streaming starts.
+</details>
+
+**Q144.** Adding the `Chunks` variant required no hunting for affected code.
+Why?
+
+<details><summary>Answer</summary>
+<code>ResponseBody</code> is sealed (ADR 0031's bet): every transport
+<code>when</code> became a compile error until the new variant was handled —
+the right failure mode for a wire-format extension, paying out two versions
+later.
+</details>
+
 ---
 
 ## Quiz history

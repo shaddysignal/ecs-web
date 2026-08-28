@@ -188,11 +188,21 @@ error-as-data, and forms/redirect held up with zero fights.
 5. All three example apps rewritten onto the preset — the wiring liturgy is
    gone from every `main()`.
 
+## v0.10 — Live responses ✅ (2026-08-28; theme user-selected)
+
+- [x] `ResponseBody.Chunks(Flow<ByteArray>)`: awaited-write backpressure,
+  disconnect→producer cancellation (pinned by a real-socket E2E), chunked
+  transfer, stream-vs-deadline boundary, mid-stream failure = close →
+  [ADR 0048](docs/decisions/0048-live-responses.md)
+- [x] SSE: `SseEvent` encoding + `sseResponse()` + `keepAlive()` heartbeats
+  (the idle-timeout interplay, documented)
+- [x] `AccessLogSystem` (OBSERVABILITY; preset slot `accessLog = true`)
+
 ## Later (displaced, still wanted)
 
-- SSE/`Chunks(Flow)` streaming; Range requests; Cache-Control policy.
-- Access-log system; `Date` header; multipart/compression (ADR 0044 Tier A,
-  unconfirmed by scenarios so still queued).
+- Range requests; Cache-Control policy.
+- Multipart/compression (ADR 0044 Tier A, unconfirmed by scenarios so still
+  queued); WebSockets (Tier C) when bidirectional gets a consumer.
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
 
