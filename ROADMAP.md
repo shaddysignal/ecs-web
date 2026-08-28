@@ -198,6 +198,16 @@ error-as-data, and forms/redirect held up with zero fights.
   (the idle-timeout interplay, documented)
 - [x] `AccessLogSystem` (OBSERVABILITY; preset slot `accessLog = true`)
 
+## ⚠ Planning checkpoint #2 (2026-08-28) — audit #3, pending user decision
+
+RFC + framework-parity sweep ([docs/GAPS.md](docs/GAPS.md), top section)
+found two probed RFC violations (missing-Host accepted; absolute-form
+targets 404), a cache-correctness bug (no Vary on negotiated responses),
+and the security/DX clusters real frameworks ship (CSRF, security headers,
+auth schemes, rate limiting; a published test-kit). Suggested shaping:
+v0.11 conformance, v0.12 security & identity, v0.13 DX — awaiting
+prioritization.
+
 ## Later (displaced, still wanted)
 
 - Range requests; Cache-Control policy.
