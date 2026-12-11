@@ -5,6 +5,7 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import io.ecsweb.core.http.HttpRequestComponent
 import io.ecsweb.core.http.ResponseCookie
 import io.ecsweb.core.http.auth.PrincipalComponent
@@ -26,8 +27,6 @@ interface SessionStore {
 
     /** Null for unknown or expired ids. */
     suspend fun load(id: String): Map<String, String>?
-
-    suspend fun save(id: String, data: Map<String, String>)
 
     suspend fun delete(id: String)
 }
@@ -65,10 +64,6 @@ class InMemorySessionStore(
         return entry.data
     }
 
-    override suspend fun save(id: String, data: Map<String, String>) {
-        sessions[id] = Entry(data, now() + ttl.inWholeMilliseconds)
-    }
-
     override suspend fun delete(id: String) {
         sessions.remove(id)
     }
@@ -96,29 +91,12 @@ class SessionSystem(
     override val phase = ExecutionPhase.AUTHENTICATION
     override val filter = EntityFilter(with = setOf(HttpRequestComponent::class))
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            resolveSession(context, entity, request)
-        }
-    }
+    override suspend fun execute(context: SystemContext) = context.each<HttpRequestComponent> { request ->
+        val sessionId = request.cookie(COOKIE_NAME) ?: return@each
+        val data = store.load(sessionId) ?: return@each
 
-    private suspend fun resolveSession(
-        context: SystemContext,
-        entity: io.ecsweb.core.ecs.Entity,
-        request: HttpRequestComponent,
-    ) {
-        val sessionId = request.cookie(COOKIE_NAME) ?: return
-        val data = store.load(sessionId) ?: return
-
-        context.commands.attach(entity, SessionComponent(sessionId, data))
-        val principalId = data[PRINCIPAL_ID]
-        if (principalId != null) {
-            context.commands.attach(
-                entity,
-                PrincipalComponent(principalId, data[PRINCIPAL_NAME] ?: principalId),
-            )
-        }
+        attach(SessionComponent(sessionId, data))
+        data[PRINCIPAL_ID]?.let { id -> attach(PrincipalComponent(id, data[PRINCIPAL_NAME] ?: id)) }
     }
 
     companion object {

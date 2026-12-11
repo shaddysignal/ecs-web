@@ -4,6 +4,7 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import org.slf4j.LoggerFactory
 
 /**
@@ -24,14 +25,11 @@ class AccessLogSystem(
         with = setOf(HttpRequestComponent::class, RequestTimingComponent::class),
     )
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            val timing = context.world.get<RequestTimingComponent>(entity)
-            val status = context.world.get<HttpResponseComponent>(entity)?.status?.code ?: UNKNOWN_STATUS
-            val micros = timing?.let { (java.lang.System.nanoTime() - it.startNanos) / NANOS_PER_MICRO }
-            sink("${request.method} ${request.path} $status ${micros ?: "?"}µs")
-        }
+    override suspend fun execute(context: SystemContext) = context.each<HttpRequestComponent> { request ->
+        val status = get<HttpResponseComponent>()?.status?.code ?: UNKNOWN_STATUS
+        val micros = get<RequestTimingComponent>()
+            ?.let { (java.lang.System.nanoTime() - it.startNanos) / NANOS_PER_MICRO }
+        sink("${request.method} ${request.path} $status ${micros ?: "?"}µs")
     }
 
     companion object {

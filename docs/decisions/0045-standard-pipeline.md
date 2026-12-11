@@ -1,6 +1,8 @@
 # 0045 — The standard pipeline: slots, targeted overrides, a validating build
 
-**Date:** 2026-08-28 · **Status:** accepted (design user-specified)
+**Date:** 2026-08-28 · **Status:** accepted (design user-specified) —
+reviewed and kept in [ADR 0050](0050-abstraction-review.md), which gave
+`replace()` its first real user and fixed replaced-slot validation.
 
 ## Context
 

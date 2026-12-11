@@ -20,6 +20,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Compile, test, and static-analyze. Benchmarks (:core:jmh) are excluded:
-      # shared CI runners produce noise, not measurements.
-      - run: ./gradlew build detekt
+      # Compile, test, and static-analyze. detektMain/detektTest are the
+      # type-resolved tasks — plain `detekt` skips type-aware rules (ADR 0051).
+      # Benchmarks (:core:jmh) are excluded: shared CI runners produce noise,
+      # not measurements.
+      - run: ./gradlew build detektMain detektTest

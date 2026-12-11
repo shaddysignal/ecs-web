@@ -7,11 +7,12 @@ import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.http.CorrelationIdComponent
+import io.ecsweb.core.http.ErrorRenderingSystem
+import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpResponseComponent
+import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.RequestProcessor
 import io.ecsweb.core.http.testRequest
-import io.ecsweb.core.http.HttpMethod
-import io.ecsweb.core.http.HttpStatus
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,7 +22,6 @@ private data class UserLookup(val id: String) : Component
 /** Answers any entity carrying a [UserLookup] with its id — enough to observe routing. */
 private class UserSystem : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
     override val filter = EntityFilter(with = setOf(UserLookup::class))
 
     override suspend fun execute(context: SystemContext) {
@@ -40,7 +40,7 @@ internal class RouterSystemTest {
             register(UserSystem())
             register(NotFoundSystem())
             // NotFound now declares ErrorComponent data (ADR 0036) — someone must render it.
-            register(io.ecsweb.core.http.ErrorRenderingSystem())
+            register(ErrorRenderingSystem())
             extra.forEach(::register)
         }
         return RequestProcessor(pipeline)
@@ -99,7 +99,6 @@ internal class RouterSystemTest {
         var seen: String? = null
         val witness = object : System {
             override val phase = ExecutionPhase.PRE_ROUTING
-            override val priority = 0
             override val filter = EntityFilter(with = setOf(CorrelationIdComponent::class))
             override suspend fun execute(context: SystemContext) {
                 seen = context.entities.singleOrNull()

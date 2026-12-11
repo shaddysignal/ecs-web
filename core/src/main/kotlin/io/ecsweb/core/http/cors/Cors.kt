@@ -5,6 +5,7 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import io.ecsweb.core.http.HttpHeaders
 import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpRequestComponent
@@ -18,7 +19,11 @@ import io.ecsweb.core.http.HttpStatus
 data class CorsPolicy(
     val allowedOrigins: Set<String>,
     val allowedMethods: Set<HttpMethod> = setOf(
-        HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE, HttpMethod.PATCH,
+        HttpMethod.GET,
+        HttpMethod.POST,
+        HttpMethod.PUT,
+        HttpMethod.DELETE,
+        HttpMethod.PATCH,
     ),
     val allowedHeaders: Set<String> = setOf("Content-Type", "Authorization", "X-Request-Id"),
     val allowCredentials: Boolean = false,
@@ -65,15 +70,11 @@ class CorsSystem(
     override val phase = ExecutionPhase.PRE_ROUTING
     override val filter = EntityFilter(with = setOf(HttpRequestComponent::class))
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val outcome = context.world.get<HttpRequestComponent>(entity)?.let(::decide) ?: continue
-            context.commands.attach(entity, outcome)
-        }
-    }
+    override suspend fun execute(context: SystemContext) =
+        context.each<HttpRequestComponent> { request -> decide(request)?.let { attach(it) } }
 
     /** Null = not cross-origin, or origin not allowed (silence, not error). */
-    private fun decide(request: HttpRequestComponent): io.ecsweb.core.ecs.Component? {
+    private fun decide(request: HttpRequestComponent): Component? {
         val origin = request.headers["origin"] ?: return null
         if (!originAllowed(origin)) return null
         return if (isPreflight(request)) {

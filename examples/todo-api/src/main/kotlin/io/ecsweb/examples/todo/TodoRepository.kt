@@ -1,13 +1,12 @@
 package io.ecsweb.examples.todo
 
+import io.ecsweb.core.utils.blockingIo
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 
 @Serializable
 data class Todo(val id: Long, val title: String, val done: Boolean)
@@ -15,8 +14,8 @@ data class Todo(val id: Long, val title: String, val done: Boolean)
 /**
  * Plain JDBC against embedded SQLite. Audit note (F-T3): the framework has
  * no connection/transaction story — a single connection guarded by a Mutex
- * is what a stranger ends up writing, and every JDBC call must remember its
- * own `Dispatchers.IO` hop.
+ * is what a stranger ends up writing. The hop off the CPU-sized pool is the
+ * framework's `blockingIo`, taken once in [withDb].
  */
 class TodoRepository(url: String = "jdbc:sqlite::memory:") : AutoCloseable {
 
@@ -24,8 +23,8 @@ class TodoRepository(url: String = "jdbc:sqlite::memory:") : AutoCloseable {
     private val mutex = Mutex()
 
     init {
-        connection.createStatement().use {
-            it.executeUpdate(
+        connection.createStatement().use { statement ->
+            statement.executeUpdate(
                 "CREATE TABLE IF NOT EXISTS todos(" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
                     "title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
@@ -79,7 +78,7 @@ class TodoRepository(url: String = "jdbc:sqlite::memory:") : AutoCloseable {
     }
 
     private suspend fun <T> withDb(block: (Connection) -> T): T =
-        mutex.withLock { withContext(Dispatchers.IO) { block(connection) } }
+        mutex.withLock { blockingIo { block(connection) } }
 
     private fun ResultSet.toTodo() = Todo(getLong("id"), getString("title"), getInt("done") != 0)
 }

@@ -2,10 +2,10 @@ package io.ecsweb.core.http.metrics
 
 import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpStatus
+import kotlinx.serialization.Serializable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
-import kotlinx.serialization.Serializable
 
 /**
  * In-process request metrics, keyed by (method, route template, status)

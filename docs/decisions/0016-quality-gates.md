@@ -1,6 +1,9 @@
 # 0016 — Quality gates: detekt in the convention plugin, CI on every push
 
-**Date:** 2026-08-26 · **Status:** accepted
+**Date:** 2026-08-26 · **Status:** accepted — extended by
+[ADR 0051](0051-quality-gates-type-resolution-formatting.md): the gate
+command is now `./gradlew build detektMain detektTest`, and the "wraps
+formatting rules" claim below only became true there.
 
 ## Context
 

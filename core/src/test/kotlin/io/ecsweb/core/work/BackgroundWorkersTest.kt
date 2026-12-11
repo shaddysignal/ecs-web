@@ -1,9 +1,9 @@
 package io.ecsweb.core.work
 
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,7 +26,12 @@ internal class BackgroundWorkersTest {
         val done = AtomicInteger()
         BackgroundWorkers(parallelism = 1).use { workers ->
             repeat(20) {
-                assertTrue(workers.trySubmit { delay(5); done.incrementAndGet() })
+                assertTrue(
+                    workers.trySubmit {
+                        delay(5)
+                        done.incrementAndGet()
+                    }
+                )
             }
         }
         assertEquals(20, done.get(), "close must finish queued work, not cancel it")

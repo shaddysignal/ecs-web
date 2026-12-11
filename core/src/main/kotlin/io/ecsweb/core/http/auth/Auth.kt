@@ -5,6 +5,7 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.HttpStatus
 
@@ -38,12 +39,7 @@ class AuthGuardSystem(override val priority: Int = 0) : System {
         without = setOf(PrincipalComponent::class, ErrorComponent::class),
     )
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            context.commands.attach(
-                entity,
-                ErrorComponent(HttpStatus.UNAUTHORIZED, "Authentication required"),
-            )
-        }
+    override suspend fun execute(context: SystemContext) = context.each<AuthRequired> {
+        attach(ErrorComponent(HttpStatus.UNAUTHORIZED, "Authentication required"))
     }
 }

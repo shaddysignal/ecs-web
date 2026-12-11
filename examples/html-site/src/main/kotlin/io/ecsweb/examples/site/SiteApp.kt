@@ -1,19 +1,21 @@
 package io.ecsweb.examples.site
 
 import io.ecsweb.core.ecs.Component
-import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
-import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.system
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.ErrorRenderers
-import io.ecsweb.core.http.htmlResponse
-import io.ecsweb.core.http.preset.standardPipeline
-import io.ecsweb.core.http.redirect
 import io.ecsweb.core.http.HttpRequestComponent
+import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpServer
 import io.ecsweb.core.http.HttpStatus
+import io.ecsweb.core.http.htmlResponse
+import io.ecsweb.core.http.preset.PipelineSlot
+import io.ecsweb.core.http.preset.standardPipeline
+import io.ecsweb.core.http.redirect
 import io.ecsweb.core.http.render.htmlEscape
+import io.ecsweb.core.http.routing.RouteMatchComponent
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
@@ -35,79 +37,65 @@ private fun page(title: String, body: String): String = """
     </html>
 """.trimIndent()
 
-// v0.9: htmlResponse/redirect are framework helpers now (was F-H2).
-private fun pageResponse(title: String, body: String) = htmlResponse(page(title, body))
+fun homeSystem(notes: List<Note>): System =
+    system<HomePage>(ExecutionPhase.BUSINESS_LOGIC) {
+        val items = notes.joinToString("") { note -> "<li>${htmlEscape(note.text)}</li>" }
+        attach(htmlResponse(page("Notes", "<ul>$items</ul><p><a href=\"/notes/new\">Add a note</a></p>")))
+    }
 
-class HomeSystem(private val notes: List<Note>) : System {
-    override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
-    override val filter = EntityFilter(with = setOf(HomePage::class))
+fun newNoteFormSystem(): System =
+    system<NewNoteForm>(ExecutionPhase.BUSINESS_LOGIC) {
+        val form = """
+            <form method="post" action="/notes">
+            <input name="text" placeholder="Note text" autofocus>
+            <button type="submit">Save</button>
+            </form>
+        """.trimIndent()
+        attach(htmlResponse(page("New note", form)))
+    }
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val items = notes.joinToString("") { "<li>${htmlEscape(it.text)}</li>" }
-            val body = "<ul>$items</ul><p><a href=\"/notes/new\">Add a note</a></p>"
-            context.commands.attach(entity, pageResponse("Notes", body))
+fun createNoteSystem(notes: MutableList<Note>, ids: AtomicLong): System =
+    system<HttpRequestComponent>(ExecutionPhase.BUSINESS_LOGIC, with = setOf(CreateNote::class)) { request ->
+        val text = request.formParam("text")
+        if (text.isNullOrBlank()) {
+            attach(ErrorComponent(HttpStatus.BAD_REQUEST, "Note text is required"))
+        } else {
+            notes += Note(ids.incrementAndGet(), text)
+            attach(redirect("/"))
         }
     }
-}
 
-class NewNoteFormSystem : System {
-    override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
-    override val filter = EntityFilter(with = setOf(NewNoteForm::class))
-
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val body = """
-                <form method="post" action="/notes">
-                <input name="text" placeholder="Note text" autofocus>
-                <button type="submit">Save</button>
-                </form>
-            """.trimIndent()
-            context.commands.attach(entity, pageResponse("New note", body))
-        }
+/**
+ * The site's own 404 page. It takes the place of the preset's always-on
+ * NOT_FOUND default — the one thing only `replace()` can do (ADR 0045) —
+ * and keeps that default's filter: unrouted, unanswered, no error yet.
+ */
+fun notFoundPageSystem(): System =
+    system<HttpRequestComponent>(
+        ExecutionPhase.POST_PROCESSING,
+        without = setOf(RouteMatchComponent::class, HttpResponseComponent::class, ErrorComponent::class),
+    ) { request ->
+        val body = "<p>Nothing lives at <code>${htmlEscape(request.path)}</code>.</p>" +
+            "<p><a href=\"/\">Back to the notes</a></p>"
+        attach(htmlResponse(page("Page not found", body), HttpStatus.NOT_FOUND))
     }
-}
-
-class CreateNoteSystem(
-    private val notes: CopyOnWriteArrayList<Note>,
-    private val ids: AtomicLong,
-) : System {
-    override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
-    override val filter = EntityFilter(with = setOf(CreateNote::class))
-
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            val text = request.formParam("text")
-            val outcome = if (text.isNullOrBlank()) {
-                ErrorComponent(HttpStatus.BAD_REQUEST, "Note text is required")
-            } else {
-                notes += Note(ids.incrementAndGet(), text)
-                redirect("/")
-            }
-            context.commands.attach(entity, outcome)
-        }
-    }
-}
 
 private const val PORT = 8082
 
 fun main() {
     val notes = CopyOnWriteArrayList<Note>()
     val ids = AtomicLong()
-    // v0.9: preset with one targeted knob (was F-T1/F-H3) — an HTML site is
-    // the errorRenderer assignment, not a re-recited pipeline.
+    // v0.9: preset with targeted knobs (was F-T1/F-H3) — an HTML site is the
+    // errorRenderer assignment plus one replaced slot, not a re-recited pipeline.
     val pipeline = standardPipeline {
         errorRenderer = ErrorRenderers.HTML
+        replace(PipelineSlot.NOT_FOUND, notFoundPageSystem())
         routes {
             get("/") { HomePage }
             get("/notes/new") { NewNoteForm }
             post("/notes") { CreateNote }
         }
-        systems(HomeSystem(notes), NewNoteFormSystem(), CreateNoteSystem(notes, ids))
+        systems(homeSystem(notes), newNoteFormSystem(), createNoteSystem(notes, ids))
     }
 
     HttpServer(pipeline).use { server ->

@@ -198,6 +198,29 @@ error-as-data, and forms/redirect held up with zero fights.
   (the idle-timeout interplay, documented)
 - [x] `AccessLogSystem` (OBSERVABILITY; preset slot `accessLog = true`)
 
+## Abstraction & lint review ✅ (2026-12-11; every fork user-decided)
+
+Not a version: a sweep of what already shipped, against "does it earn its
+lines" and against detekt's full rule set.
+
+- [x] **Function systems**: `system<A>(phase) { a -> … }` + `each<A>` +
+  `priority` default; `app` and all examples rewritten (app 197 → 106 code
+  lines); no measurable JMH cost →
+  [ADR 0049](docs/decisions/0049-function-systems.md)
+- [x] **Dedups**: `Transport` as a table, one request stack for h1/h2, one
+  HEAD branch, one drain helper; `ResponseFormat` enum and
+  `SessionStore.save` gone. **Kept on purpose**: the preset's
+  `replace()`/report (now used by `html-site`; the main app runs on the
+  preset) and the kernel's ids/salts/`isolated` →
+  [ADR 0050](docs/decisions/0050-abstraction-review.md)
+- [x] **Two defects found by the review**: `replace()` on an always-on slot
+  refused to build; static files hung over TLS with `http2 = false` → both
+  fixed with regression tests (ADR 0050)
+- [x] **Lint**: gate is `build detektMain detektTest` (type-resolved),
+  `detekt-formatting` added, a curated opt-in rule set including an
+  architecture gate for ADR 0014 →
+  [ADR 0051](docs/decisions/0051-quality-gates-type-resolution-formatting.md)
+
 ## ⚠ Planning checkpoint #2 (2026-08-28) — audit #3, pending user decision
 
 RFC + framework-parity sweep ([docs/GAPS.md](docs/GAPS.md), top section)
@@ -215,6 +238,11 @@ prioritization.
   queued); WebSockets (Tier C) when bidirectional gets a consumer.
 
 ## v1.0 — The parked ambition (ADR 0012's revisit clause)
+
+**Direction (user, 2026-12-11):** this is the design *target*, not an
+optional extra. World-per-request is the temporary solution; kernel
+features are judged against the shared world, and the temporary solution
+is not what gets optimised (ADR 0050).
 
 **The shared-world ticking scheduler.** All in-flight requests live as
 entities in one world; each tick runs each phase over every entity currently

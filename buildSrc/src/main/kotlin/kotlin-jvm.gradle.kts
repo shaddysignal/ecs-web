@@ -25,6 +25,12 @@ detekt {
     config.setFrom(rootProject.file("config/detekt/detekt.yml"))
 }
 
+dependencies {
+    // ktlint's formatting rules as a detekt rule set (ADR 0051). Pinned to
+    // the detekt version in use: the wrapper and the engine ship together.
+    detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:${detekt.toolVersion}")
+}
+
 tasks.withType<Test>().configureEach {
     // Configure all test Gradle tasks to use JUnitPlatform.
     useJUnitPlatform()

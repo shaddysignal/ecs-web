@@ -1,11 +1,12 @@
 package io.ecsweb.core.http.routing
 
 import io.ecsweb.core.ecs.Component
-import io.ecsweb.core.ecs.Entity
 import io.ecsweb.core.ecs.EntityFilter
+import io.ecsweb.core.ecs.EntityScope
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.HttpHeaders
 import io.ecsweb.core.http.HttpMethod
@@ -77,21 +78,14 @@ class RouterSystem(
         without = setOf(RouteMatchComponent::class, HttpResponseComponent::class),
     )
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            route(context, entity, request)
-        }
-    }
+    override suspend fun execute(context: SystemContext) = context.each<HttpRequestComponent> { route(it) }
 
-    private fun route(context: SystemContext, entity: Entity, request: HttpRequestComponent) {
+    private fun EntityScope.route(request: HttpRequestComponent) {
         // Pass 1: exact method — an explicit route always wins (ADR 0040).
         // Pass 2: HEAD borrows GET routes (RFC 9110), unless declined.
-        val matched = attachFirstMatch(context, entity, request.method, request.path) ||
-            (
-                headFallsBackToGet && request.method == HttpMethod.HEAD &&
-                    attachFirstMatch(context, entity, HttpMethod.GET, request.path)
-                )
+        val headAsGet = headFallsBackToGet && request.method == HttpMethod.HEAD
+        val matched = attachFirstMatch(request.method, request.path) ||
+            (headAsGet && attachFirstMatch(HttpMethod.GET, request.path))
         if (matched) return
 
         val allowedHere = if (respondMethodNotAllowed || answerPlainOptions) {
@@ -104,12 +98,10 @@ class RouterSystem(
         val allow = allowHeaderValue(allowedHere)
         val isOptions = request.method == HttpMethod.OPTIONS
         when {
-            isOptions && answerPlainOptions -> context.commands.attach(
-                entity,
+            isOptions && answerPlainOptions -> attach(
                 HttpResponseComponent(status = HttpStatus.NO_CONTENT, headers = HttpHeaders.of("Allow" to allow)),
             )
-            !isOptions && respondMethodNotAllowed -> context.commands.attach(
-                entity,
+            !isOptions && respondMethodNotAllowed -> attach(
                 ErrorComponent(
                     status = HttpStatus.METHOD_NOT_ALLOWED,
                     message = "${request.method} not allowed for ${request.path} (allowed: $allow)",
@@ -119,14 +111,9 @@ class RouterSystem(
         }
     }
 
-    private fun attachFirstMatch(
-        context: SystemContext,
-        entity: Entity,
-        method: HttpMethod,
-        path: String,
-    ): Boolean {
+    private fun EntityScope.attachFirstMatch(method: HttpMethod, path: String): Boolean {
         val components = routes.firstNotNullOfOrNull { it.match(method, path) } ?: return false
-        components.forEach { context.commands.attach(entity, it) }
+        components.forEach { attach(it) }
         return true
     }
 
@@ -158,13 +145,7 @@ class NotFoundSystem(override val priority: Int = 0) : System {
         without = setOf(RouteMatchComponent::class, HttpResponseComponent::class, ErrorComponent::class),
     )
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            context.commands.attach(
-                entity,
-                ErrorComponent(HttpStatus.NOT_FOUND, "Not Found: ${request.method} ${request.path}"),
-            )
-        }
+    override suspend fun execute(context: SystemContext) = context.each<HttpRequestComponent> { request ->
+        attach(ErrorComponent(HttpStatus.NOT_FOUND, "Not Found: ${request.method} ${request.path}"))
     }
 }

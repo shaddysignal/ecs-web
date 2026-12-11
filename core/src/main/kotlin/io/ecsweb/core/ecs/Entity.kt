@@ -61,6 +61,8 @@ internal class EntityAllocator(private val salt: Int = 0) {
     }
 
     @Synchronized
-    fun isCurrent(entity: Entity): Boolean =
-        entity.index < generations.size && generations[entity.index] == (entity.generation xor salt)
+    fun isCurrent(entity: Entity): Boolean {
+        val unsalted = entity.generation xor salt
+        return entity.index < generations.size && generations[entity.index] == unsalted
+    }
 }

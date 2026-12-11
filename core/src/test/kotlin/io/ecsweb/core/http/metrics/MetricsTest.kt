@@ -8,6 +8,7 @@ import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.ErrorRenderingSystem
+import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.RequestProcessor
@@ -16,7 +17,6 @@ import io.ecsweb.core.http.routing.Route
 import io.ecsweb.core.http.routing.RouterSystem
 import io.ecsweb.core.http.routing.routes
 import io.ecsweb.core.http.testRequest
-import io.ecsweb.core.http.HttpMethod
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,7 +26,6 @@ private data class UserLookup(val id: String) : Component
 
 private class UserSystem : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
     override val filter = EntityFilter(with = setOf(UserLookup::class))
 
     override suspend fun execute(context: SystemContext) {
@@ -84,7 +83,6 @@ internal class MetricsTest {
         val registry = MetricsRegistry()
         val erroring = object : System {
             override val phase = ExecutionPhase.VALIDATION
-            override val priority = 0
             override val filter = EntityFilter(with = setOf(UserLookup::class))
             override suspend fun execute(context: SystemContext) {
                 context.entities.forEach {

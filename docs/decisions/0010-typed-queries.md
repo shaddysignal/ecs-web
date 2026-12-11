@@ -1,6 +1,7 @@
 # 0010 — Queries: type-based `with`/`without`; `optional` dropped
 
-**Date:** 2026-08-26 · **Status:** accepted
+**Date:** 2026-08-26 · **Status:** accepted — the first "revisit when"
+below fired; the typed fetch is [ADR 0049](0049-function-systems.md).
 
 ## Context
 

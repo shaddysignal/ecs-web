@@ -17,7 +17,6 @@ internal data class NameDto(val name: String)
 
 private fun erroringSystem(phase: ExecutionPhase, error: ErrorComponent) = object : System {
     override val phase = phase
-    override val priority = 0
     override val filter = EntityFilter(with = setOf(HttpRequestComponent::class))
     override suspend fun execute(context: SystemContext) {
         context.entities.forEach { context.commands.attach(it, error) }

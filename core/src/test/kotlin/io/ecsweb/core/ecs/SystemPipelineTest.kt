@@ -46,12 +46,16 @@ internal class SystemPipelineTest {
         var seenInNextPhase = -1
 
         pipeline.register(TestSystem(ExecutionPhase.ROUTING, 1) { it.commands.spawn(Marker()) })
-        pipeline.register(TestSystem(ExecutionPhase.ROUTING, 2, markerFilter) {
-            seenInSamePhase = it.entities.size
-        })
-        pipeline.register(TestSystem(ExecutionPhase.AUTHENTICATION, 0, markerFilter) {
-            seenInNextPhase = it.entities.size
-        })
+        pipeline.register(
+            TestSystem(ExecutionPhase.ROUTING, 2, markerFilter) {
+                seenInSamePhase = it.entities.size
+            }
+        )
+        pipeline.register(
+            TestSystem(ExecutionPhase.AUTHENTICATION, 0, markerFilter) {
+                seenInNextPhase = it.entities.size
+            }
+        )
 
         pipeline.execute(world)
 
@@ -65,13 +69,17 @@ internal class SystemPipelineTest {
         var isolatedDone = false
         var nextPhaseSawIt = false
 
-        pipeline.register(TestSystem(ExecutionPhase.ROUTING, isolated = true) {
-            delay(50)
-            isolatedDone = true
-        })
-        pipeline.register(TestSystem(ExecutionPhase.AUTHENTICATION) {
-            nextPhaseSawIt = isolatedDone
-        })
+        pipeline.register(
+            TestSystem(ExecutionPhase.ROUTING, isolated = true) {
+                delay(50)
+                isolatedDone = true
+            }
+        )
+        pipeline.register(
+            TestSystem(ExecutionPhase.AUTHENTICATION) {
+                nextPhaseSawIt = isolatedDone
+            }
+        )
 
         pipeline.execute(World())
 
@@ -84,13 +92,17 @@ internal class SystemPipelineTest {
         var isolatedCompleted = false
         var laterPhaseRan = false
 
-        pipeline.register(TestSystem(ExecutionPhase.ROUTING, 1, isolated = true) {
-            delay(5_000)
-            isolatedCompleted = true
-        })
-        pipeline.register(TestSystem(ExecutionPhase.ROUTING, 2) {
-            error("boom")
-        })
+        pipeline.register(
+            TestSystem(ExecutionPhase.ROUTING, 1, isolated = true) {
+                delay(5_000)
+                isolatedCompleted = true
+            }
+        )
+        pipeline.register(
+            TestSystem(ExecutionPhase.ROUTING, 2) {
+                error("boom")
+            }
+        )
         pipeline.register(TestSystem(ExecutionPhase.RESPONSE) { laterPhaseRan = true })
 
         assertFailsWith<IllegalStateException> { pipeline.execute(World()) }
@@ -117,9 +129,11 @@ internal class SystemPipelineTest {
         var observed = -1
 
         pipeline.register(TestSystem(ExecutionPhase.RESPONSE) { it.commands.spawn(Marker()) })
-        pipeline.register(TestSystem(ExecutionPhase.OBSERVABILITY, filter = markerFilter) {
-            observed = it.entities.size
-        })
+        pipeline.register(
+            TestSystem(ExecutionPhase.OBSERVABILITY, filter = markerFilter) {
+                observed = it.entities.size
+            }
+        )
 
         pipeline.execute(World())
 
@@ -135,9 +149,11 @@ internal class SystemPipelineTest {
         var received: List<Entity>? = null
 
         val markerFilter = EntityFilter(with = setOf(Marker::class))
-        pipeline.register(TestSystem(ExecutionPhase.BUSINESS_LOGIC, filter = markerFilter) {
-            received = it.entities
-        })
+        pipeline.register(
+            TestSystem(ExecutionPhase.BUSINESS_LOGIC, filter = markerFilter) {
+                received = it.entities
+            }
+        )
 
         pipeline.execute(world)
 

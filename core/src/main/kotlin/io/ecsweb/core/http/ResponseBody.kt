@@ -1,7 +1,7 @@
 package io.ecsweb.core.http
 
-import java.nio.file.Path
 import kotlinx.coroutines.flow.Flow
+import java.nio.file.Path
 
 /**
  * What a response carries (ADR 0031). Sealed: the transport `when`s over the

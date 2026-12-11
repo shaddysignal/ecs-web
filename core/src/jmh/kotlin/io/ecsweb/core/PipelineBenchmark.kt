@@ -5,6 +5,7 @@ import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.ecs.system
 import io.ecsweb.core.http.HttpHeaders
 import io.ecsweb.core.http.HttpMethod
 import io.ecsweb.core.http.HttpRequestComponent
@@ -27,6 +28,7 @@ open class PipelineBenchmark {
 
     private lateinit var singleSystem: RequestProcessor
     private lateinit var eightSystems: RequestProcessor
+    private lateinit var functionSystem: RequestProcessor
     private lateinit var request: HttpRequestComponent
 
     private class Responder(
@@ -56,6 +58,17 @@ open class PipelineBenchmark {
                 }
             }
         )
+        // The same work as singleSystem, written with the system<A> builder
+        // (ADR 0049) — the pair measures what the builder costs per request.
+        functionSystem = RequestProcessor(
+            SystemPipeline().apply {
+                register(
+                    system<HttpRequestComponent>(ExecutionPhase.RESPONSE) {
+                        attach(HttpResponseComponent(body = "ok"))
+                    },
+                )
+            },
+        )
         request = HttpRequestComponent(
             method = HttpMethod.GET,
             uri = "/bench?name=jmh",
@@ -68,6 +81,9 @@ open class PipelineBenchmark {
 
     @Benchmark
     open fun oneSystem(): HttpResponseComponent = runBlocking { singleSystem.process(request) }
+
+    @Benchmark
+    open fun oneFunctionSystem(): HttpResponseComponent = runBlocking { functionSystem.process(request) }
 
     @Benchmark
     open fun oneSystemPerPhase(): HttpResponseComponent = runBlocking { eightSystems.process(request) }
