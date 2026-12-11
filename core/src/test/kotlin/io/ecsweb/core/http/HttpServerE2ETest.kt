@@ -4,6 +4,7 @@ import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.ecs.each
 import io.ecsweb.core.http.files.StaticFileRequest
 import io.ecsweb.core.http.files.StaticFileSystem
 import io.ecsweb.core.http.routing.RouterSystem
@@ -13,21 +14,23 @@ import io.ecsweb.core.http.sse.sseResponse
 import kotlinx.coroutines.delay
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
-private class SlowEchoSystem(private val delayMillis: Long) : System {
+/** Answers after [delayMillis]; [reached] opens the moment a request is inside the pipeline. */
+private class SlowEchoSystem(private val delayMillis: Long, private val reached: CountDownLatch) : System {
     override val phase = ExecutionPhase.RESPONSE
 
     override suspend fun execute(context: SystemContext) {
+        reached.countDown()
         delay(delayMillis)
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            val name = request.queryParam("name") ?: "World"
-            context.commands.attach(entity, HttpResponseComponent(body = "Hello, $name!\n"))
+        context.each<HttpRequestComponent> { request ->
+            attach(HttpResponseComponent(body = "Hello, ${request.queryParam("name") ?: "World"}!\n"))
         }
     }
 }
@@ -50,8 +53,9 @@ internal class HttpServerE2ETest {
 
     @Test
     fun `close drains an in-flight request instead of killing it`() {
+        val reached = CountDownLatch(1)
         val pipeline = SystemPipeline()
-        pipeline.register(SlowEchoSystem(delayMillis = 400))
+        pipeline.register(SlowEchoSystem(delayMillis = 400, reached))
         val server = HttpServer(pipeline)
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
@@ -64,7 +68,10 @@ internal class HttpServerE2ETest {
             connection.readTimeout = 5_000
             body = connection.inputStream.readBytes().decodeToString()
         }
-        Thread.sleep(150) // let the request reach the slow system
+        // Close only once the request is provably in flight. A fixed sleep
+        // here raced the request on slow machines: the drain saw nothing to
+        // wait for and the test failed for the wrong reason.
+        assertTrue(reached.await(5, TimeUnit.SECONDS), "the request never reached the pipeline")
         server.close() // must drain, not cancel
         client.join(5_000)
         serverThread.join(5_000)
@@ -111,7 +118,7 @@ internal class HttpServerE2ETest {
 
     @Test
     fun `client disconnect cancels the sse producer flow`() {
-        val producerCancelled = java.util.concurrent.CountDownLatch(1)
+        val producerCancelled = CountDownLatch(1)
         val sseSystem = object : System {
             override val phase = ExecutionPhase.RESPONSE
             override suspend fun execute(context: SystemContext) {
@@ -146,7 +153,7 @@ internal class HttpServerE2ETest {
             assertEquals(2, dataLines, "the stream must actually stream")
 
             assertTrue(
-                producerCancelled.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                producerCancelled.await(5, TimeUnit.SECONDS),
                 "socket close must cancel the producer flow (ADR 0048)",
             )
         } finally {
