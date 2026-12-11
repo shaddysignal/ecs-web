@@ -18,7 +18,6 @@ import io.ecsweb.core.http.routing.NotFoundSystem
 import io.ecsweb.core.http.routing.RouterSystem
 import io.ecsweb.core.http.routing.routes
 import io.ecsweb.core.http.testRequest
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -26,12 +25,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 private data object WhoAmI : Component
 
 private class WhoAmISystem : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
     override val filter = EntityFilter(with = setOf(WhoAmI::class, PrincipalComponent::class))
     override suspend fun execute(context: SystemContext) {
         for (entity in context.entities) {

@@ -1,34 +1,35 @@
 package io.ecsweb.core.http
 
 import io.ecsweb.core.ecs.SystemPipeline
-import io.ecsweb.core.utils.TransportProvider
+import io.ecsweb.core.utils.Transport
+import io.ecsweb.core.utils.awaitChildren
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.channel.Channel
+import io.netty.channel.ChannelFactory
 import io.netty.channel.ChannelOption
 import io.netty.handler.logging.LogLevel
 import io.netty.handler.logging.LoggingHandler
 import io.netty.handler.ssl.ApplicationProtocolConfig
 import io.netty.handler.ssl.ApplicationProtocolNames
 import io.netty.handler.ssl.SslContextBuilder
-import java.net.InetSocketAddress
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import java.net.InetSocketAddress
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Netty HTTP server executing every request through [pipeline].
  *
  * Owns the request-processing [CoroutineScope] (ADR 0013): SupervisorJob so
- * one failed request never cancels its siblings, Dispatchers.Default so
- * pipeline work never occupies an event-loop thread.
+ * one failed request never cancels its siblings; [dispatcher] defaults to
+ * Dispatchers.Default so pipeline work never occupies an event-loop thread
+ * (a parameter so tests can substitute their own).
  *
  * [start] blocks until [close] is called (from another thread, a shutdown
  * hook, or `use`). [close] drains gracefully (ADR 0023): stop accepting,
@@ -48,6 +49,7 @@ class HttpServer(
     private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
     /** Request bodies above this are rejected with 413 by the aggregator. */
     private val maxRequestBytes: Int = DEFAULT_MAX_REQUEST_BYTES,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AutoCloseable {
 
     private val processor = RequestProcessor(pipeline, requestTimeout)
@@ -55,9 +57,9 @@ class HttpServer(
     // Built eagerly so bad key material fails at construction, not first
     // connection. JDK TLS provider — see ADR 0026 for the BoringSSL trade-off.
     private val http2 = tls?.http2 == true
-    private val sslContext = tls?.let {
-        val builder = SslContextBuilder.forServer(it.certificateChain.toFile(), it.privateKey.toFile())
-        if (it.http2) {
+    private val sslContext = tls?.let { config ->
+        val builder = SslContextBuilder.forServer(config.certificateChain.toFile(), config.privateKey.toFile())
+        if (config.http2) {
             builder.applicationProtocolConfig(
                 ApplicationProtocolConfig(
                     ApplicationProtocolConfig.Protocol.ALPN,
@@ -70,10 +72,10 @@ class HttpServer(
         }
         builder.build()
     }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val transport = TransportProvider.produce()
-    private val parentGroup = transport.newParentGroup()
-    private val childGroup = transport.newChildGroup()
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val transport = Transport.best
+    private val parentGroup = transport.newGroup(threads = 1) // accepts only
+    private val childGroup = transport.newGroup()
 
     @Volatile
     private var serverChannel: Channel? = null
@@ -87,7 +89,7 @@ class HttpServer(
         try {
             val bootstrap = ServerBootstrap()
                 .group(parentGroup, childGroup)
-                .channelFactory(transport::newServerChannel)
+                .channelFactory(ChannelFactory { transport.newServerChannel() })
                 .option(ChannelOption.SO_BACKLOG, SOCKET_BACKLOG)
                 // Wire-level event log; DEBUG so production INFO stays quiet.
                 .handler(LoggingHandler(LogLevel.DEBUG))
@@ -103,7 +105,7 @@ class HttpServer(
             logger.info(
                 "Listening on port {} ({} transport, {})",
                 boundPort,
-                transport::class.simpleName,
+                transport.name,
                 if (sslContext != null) "https" else "http",
             )
 
@@ -125,17 +127,11 @@ class HttpServer(
     private fun drainInFlight() {
         // Every request coroutine is a child of the scope's SupervisorJob —
         // the supervision tree doubles as the in-flight request registry.
-        val inFlight = scope.coroutineContext.job.children.toList()
-        if (inFlight.isEmpty()) return
+        val inFlight = scope.coroutineContext.job.children.count()
+        if (inFlight == 0) return
 
-        logger.info("Draining {} in-flight request(s), up to {}", inFlight.size, drainTimeout)
-        val drained = runBlocking {
-            withTimeoutOrNull(drainTimeout) {
-                inFlight.joinAll()
-                true
-            }
-        } ?: false
-        if (!drained) {
+        logger.info("Draining {} in-flight request(s), up to {}", inFlight, drainTimeout)
+        if (!awaitChildren(scope, drainTimeout)) {
             logger.warn("Drain exceeded {}; cancelling remaining requests", drainTimeout)
         }
     }

@@ -1,5 +1,6 @@
 package io.ecsweb.core.http
 
+import io.ecsweb.core.ecs.Component
 import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
@@ -8,7 +9,6 @@ import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.http.cors.CorsPolicy
 import io.ecsweb.core.http.cors.CorsSystem
 import io.ecsweb.core.http.routing.NotFoundSystem
-import io.ecsweb.core.http.routing.Route
 import io.ecsweb.core.http.routing.RouterSystem
 import io.ecsweb.core.http.routing.routes
 import io.netty.buffer.Unpooled
@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 internal class HttpConformanceTest {
 
     private fun pipeline(withCors: CorsPolicy? = null): SystemPipeline = SystemPipeline().apply {
-        withCors?.let { register(CorsSystem(it)) }
+        if (withCors != null) register(CorsSystem(withCors))
         register(
             RouterSystem(
                 routes {
@@ -48,11 +48,10 @@ internal class HttpConformanceTest {
         register(NotFoundSystem())
     }
 
-    private object Marker : io.ecsweb.core.ecs.Component
+    private object Marker : Component
 
     private class AnswerSystem : System {
         override val phase = ExecutionPhase.BUSINESS_LOGIC
-        override val priority = 0
         override val filter = EntityFilter(with = setOf(Marker::class))
         override suspend fun execute(context: SystemContext) {
             context.entities.forEach {
@@ -77,7 +76,9 @@ internal class HttpConformanceTest {
             HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline())),
         )
         val request = DefaultFullHttpRequest(
-            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.HEAD, "/things/1",
+            HttpVersion.HTTP_1_1,
+            io.netty.handler.codec.http.HttpMethod.HEAD,
+            "/things/1",
         )
 
         channel.writeInbound(request)
@@ -119,7 +120,7 @@ internal class HttpConformanceTest {
 
     // ---- escape hatches (ADR 0040): defaults correct, all declinable ----
 
-    private fun pipelineWithRouter(router: io.ecsweb.core.http.routing.RouterSystem) =
+    private fun pipelineWithRouter(router: RouterSystem) =
         SystemPipeline().apply {
             register(router)
             register(AnswerSystem())
@@ -130,11 +131,11 @@ internal class HttpConformanceTest {
     @Test
     fun `an explicit HEAD route beats the GET fallback regardless of order`() = runBlocking {
         var explicitHeadHit = false
-        val headMarker = object : io.ecsweb.core.ecs.Component {}
-        val router = io.ecsweb.core.http.routing.RouterSystem(
+        val headMarker = object : Component {}
+        val router = RouterSystem(
             routes {
-                get("/things/{id}") { Marker }              // registered FIRST
-                route(HttpMethod.HEAD, "/things/{id}") {    // explicit HEAD, second
+                get("/things/{id}") { Marker } // registered FIRST
+                route(HttpMethod.HEAD, "/things/{id}") { // explicit HEAD, second
                     explicitHeadHit = true
                     headMarker
                 }
@@ -149,7 +150,7 @@ internal class HttpConformanceTest {
 
     @Test
     fun `stealth mode answers uniform 404 for wrong methods`() = runBlocking {
-        val router = io.ecsweb.core.http.routing.RouterSystem(
+        val router = RouterSystem(
             routes { get("/things/{id}") { Marker } },
             respondMethodNotAllowed = false,
             answerPlainOptions = false,
@@ -164,7 +165,7 @@ internal class HttpConformanceTest {
 
     @Test
     fun `declining the HEAD fallback makes HEAD a 405 without HEAD in Allow`() = runBlocking {
-        val router = io.ecsweb.core.http.routing.RouterSystem(
+        val router = RouterSystem(
             routes { get("/things/{id}") { Marker } },
             headFallsBackToGet = false,
         )
@@ -184,7 +185,8 @@ internal class HttpConformanceTest {
         val response = RequestProcessor(pipeline(withCors = CorsPolicy(setOf("https://app.example"))))
             .process(
                 testRequest(
-                    "/things", method = HttpMethod.OPTIONS,
+                    "/things",
+                    method = HttpMethod.OPTIONS,
                     headers = HttpHeaders.of(
                         "Origin" to "https://app.example",
                         "Access-Control-Request-Method" to "POST",
@@ -239,7 +241,9 @@ internal class HttpConformanceTest {
     fun `binary request bodies survive byte-for-byte`() {
         val payload = byteArrayOf(0, 1, -2, -1, 127, -128)
         val request = DefaultFullHttpRequest(
-            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.POST, "/things",
+            HttpVersion.HTTP_1_1,
+            io.netty.handler.codec.http.HttpMethod.POST,
+            "/things",
             Unpooled.wrappedBuffer(payload),
         )
 
@@ -252,7 +256,8 @@ internal class HttpConformanceTest {
     fun `bodyText honors the declared charset`() {
         val latin1Bytes = "café".toByteArray(Charsets.ISO_8859_1)
         val request = testRequest(
-            "/things", method = HttpMethod.POST,
+            "/things",
+            method = HttpMethod.POST,
             headers = HttpHeaders.of("Content-Type" to "text/plain; charset=iso-8859-1"),
             body = "",
         ).let {
@@ -270,7 +275,9 @@ internal class HttpConformanceTest {
             HttpRequestHandler(CoroutineScope(Dispatchers.Unconfined), RequestProcessor(pipeline())),
         )
         val garbage = DefaultFullHttpRequest(
-            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.GET, "/things/1",
+            HttpVersion.HTTP_1_1,
+            io.netty.handler.codec.http.HttpMethod.GET,
+            "/things/1",
         )
         garbage.setDecoderResult(io.netty.handler.codec.DecoderResult.failure(RuntimeException("bad framing")))
 
@@ -290,7 +297,9 @@ internal class HttpConformanceTest {
         )
 
         val plainGet = DefaultFullHttpRequest(
-            HttpVersion.HTTP_1_1, io.netty.handler.codec.http.HttpMethod.GET, "/things/1",
+            HttpVersion.HTTP_1_1,
+            io.netty.handler.codec.http.HttpMethod.GET,
+            "/things/1",
         )
         channel.writeInbound(plainGet)
         val response = channel.readOutbound<FullHttpResponse>()
@@ -304,23 +313,14 @@ internal class HttpConformanceTest {
 
     @Test
     fun `response cookies go out as separate Set-Cookie lines`() {
-        val respond = object : System {
-            override val phase = ExecutionPhase.RESPONSE
-            override val priority = 0
-            override suspend fun execute(context: SystemContext) {
-                context.entities.forEach {
-                    context.commands.attach(
-                        it,
-                        HttpResponseComponent(
-                            body = "ok",
-                            cookies = listOf(
-                                ResponseCookie("a", "1"),
-                                ResponseCookie("b", "2", maxAgeSeconds = 60, secure = true),
-                            ),
-                        ),
-                    )
-                }
-            }
+        val respond = respondWith {
+            HttpResponseComponent(
+                body = "ok",
+                cookies = listOf(
+                    ResponseCookie("a", "1"),
+                    ResponseCookie("b", "2", maxAgeSeconds = 60, secure = true),
+                ),
+            )
         }
         val channel = EmbeddedChannel(
             HttpRequestHandler(
@@ -345,14 +345,18 @@ internal class HttpConformanceTest {
     @Test
     fun `form bodies parse as formParams, other content types do not`() {
         val form = testRequest(
-            "/x", method = HttpMethod.POST, body = "name=Anna+Lee&tag=a&tag=b",
+            "/x",
+            method = HttpMethod.POST,
+            body = "name=Anna+Lee&tag=a&tag=b",
             headers = HttpHeaders.of("Content-Type" to "application/x-www-form-urlencoded"),
         )
         assertEquals("Anna Lee", form.formParam("name"), "plus-encoding must decode")
         assertEquals(listOf("a", "b"), form.formParams["tag"])
 
         val json = testRequest(
-            "/x", method = HttpMethod.POST, body = "name=x",
+            "/x",
+            method = HttpMethod.POST,
+            body = "name=x",
             headers = HttpHeaders.of("Content-Type" to "application/json"),
         )
         assertTrue(json.formParams.isEmpty(), "formParams must respect the declared content type")

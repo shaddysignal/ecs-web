@@ -5,12 +5,15 @@ import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.ecs.each
+import io.ecsweb.core.ecs.system
 import io.netty.handler.codec.http.QueryStringDecoder
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 internal fun testRequest(
     uri: String = "/hello",
@@ -24,17 +27,28 @@ internal fun testRequest(
 
 internal class EchoSystem : System {
     override val phase = ExecutionPhase.RESPONSE
-    override val priority = 0
     override val filter = EntityFilter(with = setOf(HttpRequestComponent::class))
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val request = context.world.get<HttpRequestComponent>(entity) ?: continue
-            val name = request.queryParam("name") ?: "World"
-            context.commands.attach(entity, HttpResponseComponent(body = "Hello, $name!\n"))
-        }
+    override suspend fun execute(context: SystemContext) = context.each<HttpRequestComponent> { request ->
+        attach(HttpResponseComponent(body = "Hello, ${request.queryParam("name") ?: "World"}!\n"))
     }
 }
+
+/** Waits for [HttpServer.start] (running on another thread) to bind, and returns the bound port. */
+internal fun HttpServer.awaitPort(): Int {
+    repeat(BIND_POLLS) {
+        port?.let { bound -> return bound }
+        Thread.sleep(BIND_POLL_MILLIS)
+    }
+    fail("server did not bind within ${BIND_POLLS * BIND_POLL_MILLIS} ms")
+}
+
+private const val BIND_POLLS = 100
+private const val BIND_POLL_MILLIS = 50L
+
+/** A RESPONSE-phase system answering every request with a fresh [response]. */
+internal fun respondWith(response: () -> HttpResponseComponent): System =
+    system<HttpRequestComponent>(ExecutionPhase.RESPONSE) { attach(response()) }
 
 internal class RequestProcessorTest {
 
@@ -76,7 +90,6 @@ internal class RequestProcessorTest {
         val pipeline = SystemPipeline()
         pipeline.register(object : System {
             override val phase = ExecutionPhase.BUSINESS_LOGIC
-            override val priority = 0
             override suspend fun execute(context: SystemContext) = error("boom")
         })
         val processor = RequestProcessor(pipeline)

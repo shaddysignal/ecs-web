@@ -61,6 +61,13 @@ and the pipeline phases (`PRE_ROUTING` → … → `RESPONSE`) are systems execu
 
 - [x] Framework-own API vocabulary: `HttpMethod`/`HttpStatus`/`HttpHeaders` value/immutable types; Netty confined to the transport adapter; app has zero `io.netty` imports and `netty-codec-http` is `implementation` again → [ADR 0021](docs/decisions/0021-framework-own-http-vocabulary.md)
 
+## Abstraction & lint review (2026-12-11) ✅
+
+- [x] Function systems (`system<A>`, `each<A>`, `priority` default); `app` + examples rewritten → [ADR 0049](docs/decisions/0049-function-systems.md)
+- [x] Dedups (`Transport`, request stack, HEAD branch, drain helper, `ResponseFormat`, `SessionStore.save`); preset API and ECS kernel kept by decision; two defects fixed → [ADR 0050](docs/decisions/0050-abstraction-review.md)
+- [x] Gate is `./gradlew build detektMain detektTest`; `detekt-formatting`; curated opt-in rules → [ADR 0051](docs/decisions/0051-quality-gates-type-resolution-formatting.md)
+- [ ] Seen and left (small, outside the agreed scope): `RoutePattern`'s `Segment` hierarchy, `HttpResponseComponent`'s three constructors, `CorsSystem.grantHeaders` branches, HTTP vocabulary in `core.ecs.ExecutionPhase` (ADR 0050 "revisit when")
+
 Further feature planning lives in [ROADMAP.md](ROADMAP.md) (v0.2 ergonomics, v0.3 production trimmings, v1.0 ambition).
 
 ## Quality snapshot (2026-08-26)

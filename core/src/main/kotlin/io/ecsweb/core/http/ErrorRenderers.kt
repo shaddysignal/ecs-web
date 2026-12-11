@@ -1,7 +1,6 @@
 package io.ecsweb.core.http
 
 import io.ecsweb.core.http.render.htmlEscape
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject

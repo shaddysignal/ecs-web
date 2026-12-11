@@ -1,8 +1,8 @@
 package io.ecsweb.core.ecs
 
-import kotlin.reflect.KClass
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.reflect.KClass
 
 /**
  * A unit of pipeline logic. Systems are the framework's open extension point —
@@ -14,7 +14,10 @@ import kotlinx.coroutines.launch
  */
 interface System {
     val phase: ExecutionPhase
+
+    /** Order within the phase, ascending. Most systems don't care — hence the default. */
     val priority: Int
+        get() = 0
 
     val filter: EntityFilter
         get() = EntityFilter.ANY

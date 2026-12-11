@@ -1,36 +1,39 @@
 package io.ecsweb.core.http
 
+import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
 import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelFutureListener
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.DefaultFileRegion
 import io.netty.channel.SimpleChannelInboundHandler
+import io.netty.handler.codec.DateFormatter
 import io.netty.handler.codec.http.DefaultFullHttpResponse
+import io.netty.handler.codec.http.DefaultHttpContent
 import io.netty.handler.codec.http.DefaultHttpResponse
 import io.netty.handler.codec.http.FullHttpRequest
+import io.netty.handler.codec.http.FullHttpResponse
 import io.netty.handler.codec.http.HttpChunkedInput
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpResponse
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
-import io.netty.handler.codec.DateFormatter
-import io.netty.handler.codec.http.DefaultHttpContent
 import io.netty.handler.codec.http.LastHttpContent
 import io.netty.handler.codec.http.cookie.Cookie
 import io.netty.handler.codec.http.cookie.CookieHeaderNames
 import io.netty.handler.codec.http.cookie.DefaultCookie
 import io.netty.handler.codec.http.cookie.ServerCookieEncoder
 import io.netty.handler.stream.ChunkedNioFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.slf4j.MDCContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.slf4j.LoggerFactory
+import java.util.Date
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.slf4j.MDCContext
-import org.slf4j.LoggerFactory
 
 /**
  * Bridges Netty to the ECS pipeline (ADR 0013): copies the request out of the
@@ -55,7 +58,9 @@ internal class HttpRequestHandler(
         if (!msg.decoderResult().isSuccess) {
             logger.debug("Rejecting undecodable request: {}", msg.decoderResult().cause()?.toString())
             val bad = DefaultFullHttpResponse(
-                HttpVersion.HTTP_1_1, HttpResponseStatus.BAD_REQUEST, Unpooled.EMPTY_BUFFER,
+                HttpVersion.HTTP_1_1,
+                HttpResponseStatus.BAD_REQUEST,
+                Unpooled.EMPTY_BUFFER,
             )
             HttpUtil.setContentLength(bad, 0)
             ctx.writeAndFlush(bad).addListener(ChannelFutureListener.CLOSE)
@@ -110,15 +115,29 @@ internal class HttpRequestHandler(
     )
 
     private suspend fun writeResponse(ctx: ChannelHandlerContext, exchange: Exchange) {
-        val lastWrite = when (val body = exchange.response.body) {
-            is ResponseBody.Bytes -> writeBytes(ctx, exchange, body)
-            is ResponseBody.FileBody -> writeFile(ctx, exchange, body)
-            is ResponseBody.Chunks -> writeChunks(ctx, exchange, body)
+        val body = exchange.response.body
+        val lastWrite = if (exchange.headRequest) {
+            // HEAD, whatever the body: the headers the GET would carry
+            // (Content-Length included), no body bytes, no file opened, no
+            // flow collected (ADR 0038).
+            ctx.writeAndFlush(fullResponse(exchange, Unpooled.EMPTY_BUFFER, body.sizeBytes))
+        } else {
+            when (body) {
+                is ResponseBody.Bytes ->
+                    ctx.writeAndFlush(fullResponse(exchange, Unpooled.wrappedBuffer(body.bytes), body.sizeBytes))
+                is ResponseBody.FileBody -> writeFile(ctx, exchange, body)
+                is ResponseBody.Chunks -> writeChunks(ctx, exchange, body)
+            }
         }
         if (!exchange.keepAlive) {
             lastWrite.addListener(ChannelFutureListener.CLOSE)
         }
     }
+
+    private fun fullResponse(exchange: Exchange, content: ByteBuf, sizeBytes: Long): FullHttpResponse =
+        DefaultFullHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange), content).also {
+            fillHeaders(it, exchange, sizeBytes.takeIf { size -> size != ResponseBody.UNKNOWN_SIZE })
+        }
 
     /**
      * Streams a live body (ADR 0048). Each chunk's write is *awaited* before
@@ -135,10 +154,6 @@ internal class HttpRequestHandler(
     ): ChannelFuture {
         val nettyResponse = DefaultHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange))
         fillHeaders(nettyResponse, exchange, contentLength = null) // chunked, length unknown
-        if (exchange.headRequest) {
-            ctx.write(nettyResponse)
-            return ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
-        }
         ctx.writeAndFlush(nettyResponse).awaitWrite()
         body.chunks.collect { chunk ->
             ctx.writeAndFlush(DefaultHttpContent(Unpooled.wrappedBuffer(chunk))).awaitWrite()
@@ -146,23 +161,7 @@ internal class HttpRequestHandler(
         return ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
     }
 
-    private fun writeBytes(ctx: ChannelHandlerContext, exchange: Exchange, body: ResponseBody.Bytes): ChannelFuture {
-        // HEAD: identical headers (Content-Length included), no body bytes (ADR 0038).
-        val content = if (exchange.headRequest) Unpooled.EMPTY_BUFFER else Unpooled.wrappedBuffer(body.bytes)
-        val nettyResponse = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange), content)
-        fillHeaders(nettyResponse, exchange, body.sizeBytes)
-        return ctx.writeAndFlush(nettyResponse)
-    }
-
     private fun writeFile(ctx: ChannelHandlerContext, exchange: Exchange, body: ResponseBody.FileBody): ChannelFuture {
-        if (exchange.headRequest) {
-            // Same headers the GET would carry; the file itself is never opened.
-            val headResponse = DefaultFullHttpResponse(
-                HttpVersion.HTTP_1_1, nettyStatus(exchange), Unpooled.EMPTY_BUFFER,
-            )
-            fillHeaders(headResponse, exchange, body.sizeBytes)
-            return ctx.writeAndFlush(headResponse)
-        }
         val nettyResponse = DefaultHttpResponse(HttpVersion.HTTP_1_1, nettyStatus(exchange))
         fillHeaders(nettyResponse, exchange, body.sizeBytes)
         ctx.write(nettyResponse)
@@ -191,12 +190,13 @@ internal class HttpRequestHandler(
         // One Set-Cookie line each — they must never be comma-joined (ADR 0041).
         for (cookie in response.cookies) {
             nettyResponse.headers().add(
-                HttpHeaderNames.SET_COOKIE, ServerCookieEncoder.STRICT.encode(cookie.toNetty()),
+                HttpHeaderNames.SET_COOKIE,
+                ServerCookieEncoder.STRICT.encode(cookie.toNetty()),
             )
         }
         nettyResponse.headers()[HttpHeaderNames.CONTENT_TYPE] = response.contentType
         nettyResponse.headers()[REQUEST_ID_HEADER] = exchange.correlationId
-        nettyResponse.headers()[HttpHeaderNames.DATE] = DateFormatter.format(java.util.Date()) // RFC 9110 SHOULD
+        nettyResponse.headers()[HttpHeaderNames.DATE] = DateFormatter.format(Date()) // RFC 9110 SHOULD
         if (contentLength != null) {
             HttpUtil.setContentLength(nettyResponse, contentLength)
         } else {
@@ -220,19 +220,21 @@ internal class HttpRequestHandler(
         }
     }
 
-    private fun ResponseCookie.toNetty(): Cookie = DefaultCookie(name, value).also {
-        maxAgeSeconds?.let { age -> it.setMaxAge(age) }
-        it.setPath(path)
-        domain?.let { d -> it.setDomain(d) }
-        it.isHttpOnly = httpOnly
-        it.isSecure = secure
-        it.setSameSite(
+    private fun ResponseCookie.toNetty(): Cookie {
+        val cookie = DefaultCookie(name, value)
+        if (maxAgeSeconds != null) cookie.setMaxAge(maxAgeSeconds)
+        cookie.setPath(path)
+        if (domain != null) cookie.setDomain(domain)
+        cookie.isHttpOnly = httpOnly
+        cookie.isSecure = secure
+        cookie.setSameSite(
             when (sameSite) {
                 ResponseCookie.SameSite.STRICT -> CookieHeaderNames.SameSite.Strict
                 ResponseCookie.SameSite.LAX -> CookieHeaderNames.SameSite.Lax
                 ResponseCookie.SameSite.NONE -> CookieHeaderNames.SameSite.None
             },
         )
+        return cookie
     }
 
     override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {

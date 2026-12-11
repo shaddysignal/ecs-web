@@ -34,7 +34,7 @@ Implement with tests beside each item. For coroutine or Netty-lifecycle
 code, explain the mechanism as you go (it is the lesson). Detekt findings
 stop the build step and go to the user per `AGENTS.md`.
 
-**Done when** `./gradlew build detekt` passes and every item has a test that
+**Done when** `./gradlew build detektMain detektTest` passes and every item has a test that
 fails without it.
 
 ## 4. Measure (hot-path changes only)

@@ -18,7 +18,6 @@ private data class Result(val value: String) : Component
 
 private class Compute : System {
     override val phase = ExecutionPhase.BUSINESS_LOGIC
-    override val priority = 0
     override suspend fun execute(context: SystemContext) {
         context.entities.forEach { context.commands.attach(it, Result("v")) }
     }
@@ -29,7 +28,6 @@ private class Renderer(
     private val contentType: String,
 ) : System {
     override val phase = ExecutionPhase.RESPONSE
-    override val priority = 0
     override val filter = EntityFilter(with = setOf(Result::class, marker))
     override suspend fun execute(context: SystemContext) {
         context.entities.forEach {
@@ -40,7 +38,7 @@ private class Renderer(
 
 internal class FormatNegotiationTest {
 
-    private fun processor(default: ResponseFormat = ResponseFormat.JSON): RequestProcessor {
+    private fun processor(default: ResponseFormat = JsonRequested): RequestProcessor {
         val pipeline = SystemPipeline().apply {
             register(FormatNegotiationSystem(defaultFormat = default))
             register(Compute())

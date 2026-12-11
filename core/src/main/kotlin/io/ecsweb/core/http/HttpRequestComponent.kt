@@ -56,10 +56,8 @@ class HttpRequestComponent(
      */
     val cookies: Map<String, String> by lazy {
         headers["cookie"]
-            ?.let { header ->
-                ServerCookieDecoder.LAX.decode(header).associate { it.name() to it.value() }
-            }
-            ?: emptyMap()
+            ?.let { header -> ServerCookieDecoder.LAX.decode(header).associate { it.name() to it.value() } }
+            .orEmpty()
     }
 
     fun cookie(name: String): String? = cookies[name]

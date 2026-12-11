@@ -1,7 +1,6 @@
 package io.ecsweb.core.http
 
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 const val JSON_CONTENT_TYPE: String = "application/json; charset=utf-8"

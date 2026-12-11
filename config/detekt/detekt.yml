@@ -2,10 +2,74 @@
 # (buildUponDefaultConfig = true in the convention plugin — see ADR 0016).
 #
 # Keep this file small: every entry is a deliberate disagreement with the
-# defaults and should say why.
+# defaults and should say why. The gate is `detektMain detektTest` — the
+# type-resolved tasks; plain `detekt` silently skips every rule that needs
+# types (ADR 0051).
+
+complexity:
+  LongParameterList:
+    # Defaulted parameters are named options, not positional burden: a call
+    # site passes only the ones it means, by name. Only required parameters
+    # count toward the limit (triaged on HttpServer's settings, ADR 0051).
+    ignoreDefaultParameters: true
+  NestedScopeFunctions:
+    # Opt-in. A `let` inside an `also` inside a `let` reads inside-out; one
+    # level of scope function is the limit before plain statements win.
+    active: true
+
+coroutines:
+  # Opt-in guards with zero findings today (ADR 0051) — they exist to catch
+  # the coroutine mistakes this codebase is most exposed to.
+  GlobalCoroutineUsage:
+    # Every coroutine here has an owner scope that drains it (ADR 0013/0023).
+    active: true
+  SuspendFunSwallowedCancellation:
+    # runCatching around a suspend call eats CancellationException — the
+    # exact failure ADR 0023's timeout/drain story depends on never happening.
+    active: true
+  SuspendFunWithCoroutineScopeReceiver:
+    active: true
+  InjectDispatcher:
+    # Tests and benchmarks are where a dispatcher gets *chosen*; there is
+    # nothing to inject into. Production code takes it as a parameter.
+    excludes: ['**/test/**', '**/jmh/**']
+
+potential-bugs:
+  NullableToStringCall:
+    # Opt-in. "No todo $id" with a null id prints "No todo null" to a client.
+    active: true
 
 style:
   ReturnCount:
     # Default is 2. Guard-clause early returns (empty filter, absent storage)
     # are idiomatic Kotlin; three is still a readable function.
     max: 3
+  ForbiddenImport:
+    # Opt-in, used as an architecture gate: the ECS knows nothing about HTTP;
+    # the dependency arrow points http -> ecs (ADR 0014). Scoped to the ecs
+    # package, so it costs nothing anywhere else.
+    active: true
+    imports:
+      - value: 'io.ecsweb.core.http.*'
+        reason: 'core.ecs must not depend on core.http (ADR 0014).'
+    includes: ['**/io/ecsweb/core/ecs/**']
+  UnusedImports:
+    # Opt-in. Type-aware, so it also catches extension imports shadowed by a
+    # member of the same name, which ktlint's NoUnusedImports cannot see.
+    active: true
+  UnnecessaryParentheses:
+    # Opt-in. Parentheses that only spell out precedence (`shl`/`or`,
+    # `&&`/`||`) stay legal — those are documentation.
+    active: true
+    allowForUnclearPrecedence: true
+  MultilineLambdaItParameter:
+    # Opt-in. Across several lines an implicit `it` has to be re-derived by
+    # the reader; a name is cheaper.
+    active: true
+  # Opt-in bloat guards, zero findings today.
+  UnnecessaryLet:
+    active: true
+  CollapsibleIfStatements:
+    active: true
+  UseIfEmptyOrIfBlank:
+    active: true

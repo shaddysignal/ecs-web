@@ -33,13 +33,7 @@ internal class Http2E2ETest {
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
         try {
-            var port: Int? = null
-            repeat(100) {
-                port = server.port
-                if (port != null) return@repeat
-                Thread.sleep(50)
-            }
-            assertNotNull(port, "server did not bind within 5s")
+            val port = server.awaitPort()
 
             val client = HttpClient.newBuilder()
                 .sslContext(trustAllContext())

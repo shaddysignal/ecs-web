@@ -4,6 +4,7 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import org.slf4j.LoggerFactory
 
 /**
@@ -33,14 +34,11 @@ class ErrorRenderingSystem(
 ) : System {
     override val phase = ExecutionPhase.RESPONSE
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val error = context.world.get<ErrorComponent>(entity) ?: continue
-            if (error.cause != null) {
-                logger.warn("Request failed: {} {}", error.status, error.message, error.cause)
-            }
-            context.commands.attach(entity, renderer.render(error))
+    override suspend fun execute(context: SystemContext) = context.each<ErrorComponent> { error ->
+        if (error.cause != null) {
+            logger.warn("Request failed: {} {}", error.status, error.message, error.cause)
         }
+        attach(renderer.render(error))
     }
 
     companion object {

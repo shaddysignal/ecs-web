@@ -4,19 +4,23 @@ import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.http.files.StaticFileRequest
+import io.ecsweb.core.http.files.StaticFileSystem
+import io.ecsweb.core.http.routing.RouterSystem
+import io.ecsweb.core.http.routing.routes
+import io.ecsweb.core.http.sse.SseEvent
+import io.ecsweb.core.http.sse.sseResponse
+import kotlinx.coroutines.delay
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlinx.coroutines.delay
 
 private class SlowEchoSystem(private val delayMillis: Long) : System {
     override val phase = ExecutionPhase.RESPONSE
-    override val priority = 0
 
     override suspend fun execute(context: SystemContext) {
         delay(delayMillis)
@@ -51,13 +55,7 @@ internal class HttpServerE2ETest {
         val server = HttpServer(pipeline)
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
-        var port: Int? = null
-        repeat(100) {
-            port = server.port
-            if (port != null) return@repeat
-            Thread.sleep(50)
-        }
-        assertNotNull(port, "server did not bind within 5s")
+        val port = server.awaitPort()
 
         var body: String? = null
         val client = thread {
@@ -67,7 +65,7 @@ internal class HttpServerE2ETest {
             body = connection.inputStream.readBytes().decodeToString()
         }
         Thread.sleep(150) // let the request reach the slow system
-        server.close()    // must drain, not cancel
+        server.close() // must drain, not cancel
         client.join(5_000)
         serverThread.join(5_000)
 
@@ -82,26 +80,20 @@ internal class HttpServerE2ETest {
 
         val pipeline = SystemPipeline().apply {
             register(
-                io.ecsweb.core.http.routing.RouterSystem(
-                    io.ecsweb.core.http.routing.routes {
-                        get("/static/*") { io.ecsweb.core.http.files.StaticFileRequest(it.remainingPath) }
+                RouterSystem(
+                    routes {
+                        get("/static/*") { StaticFileRequest(it.remainingPath) }
                     },
                 ),
             )
-            register(io.ecsweb.core.http.files.StaticFileSystem(root))
-            register(io.ecsweb.core.http.ErrorRenderingSystem())
+            register(StaticFileSystem(root))
+            register(ErrorRenderingSystem())
         }
         val server = HttpServer(pipeline)
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
         try {
-            var port: Int? = null
-            repeat(100) {
-                port = server.port
-                if (port != null) return@repeat
-                Thread.sleep(50)
-            }
-            assertNotNull(port)
+            val port = server.awaitPort()
 
             val connection = URI("http://127.0.0.1:$port/static/big.txt").toURL()
                 .openConnection() as HttpURLConnection
@@ -122,17 +114,16 @@ internal class HttpServerE2ETest {
         val producerCancelled = java.util.concurrent.CountDownLatch(1)
         val sseSystem = object : System {
             override val phase = ExecutionPhase.RESPONSE
-            override val priority = 0
             override suspend fun execute(context: SystemContext) {
                 context.entities.forEach { entity ->
                     context.commands.attach(
                         entity,
-                        io.ecsweb.core.http.sse.sseResponse(
+                        sseResponse(
                             kotlinx.coroutines.flow.flow {
                                 try {
                                     var n = 0
                                     while (true) {
-                                        emit(io.ecsweb.core.http.sse.SseEvent(data = "tick ${n++}"))
+                                        emit(SseEvent(data = "tick ${n++}"))
                                         delay(50)
                                     }
                                 } finally {
@@ -149,15 +140,9 @@ internal class HttpServerE2ETest {
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
         try {
-            var port: Int? = null
-            repeat(100) {
-                port = server.port
-                if (port != null) return@repeat
-                Thread.sleep(50)
-            }
-            assertNotNull(port)
+            val port = server.awaitPort()
 
-            val dataLines = readSseTicks(port!!, wanted = 2) // socket closes on return — the disconnect
+            val dataLines = readSseTicks(port, wanted = 2) // socket closes on return — the disconnect
             assertEquals(2, dataLines, "the stream must actually stream")
 
             assertTrue(
@@ -178,13 +163,7 @@ internal class HttpServerE2ETest {
         val serverThread = thread(isDaemon = true) { server.start(0) } // 0 = ephemeral port
 
         try {
-            var port: Int? = null
-            repeat(100) {
-                port = server.port
-                if (port != null) return@repeat
-                Thread.sleep(50)
-            }
-            assertNotNull(port, "server did not bind within 5s")
+            val port = server.awaitPort()
 
             val connection = URI("http://127.0.0.1:$port/greet?name=e2e").toURL()
                 .openConnection() as HttpURLConnection

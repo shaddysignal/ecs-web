@@ -5,20 +5,21 @@ import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
+import io.ecsweb.core.ecs.each
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.HttpHeaders
 import io.ecsweb.core.http.HttpRequestComponent
 import io.ecsweb.core.http.HttpResponseComponent
 import io.ecsweb.core.http.HttpStatus
 import io.ecsweb.core.http.ResponseBody
+import io.ecsweb.core.utils.blockingIo
 import io.netty.handler.codec.DateFormatter
+import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.Date
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Route payload for static serving; built from the wildcard remainder of a
@@ -42,7 +43,7 @@ data class StaticFileRequest(val relativePath: String) : Component
  * a symlink inside root pointing out). Both failures answer plain 404 —
  * never confirm to a prober that a defense fired.
  *
- * Metadata IO runs on [Dispatchers.IO]: stat calls block, and blocking
+ * Metadata IO runs through [blockingIo]: stat calls block, and blocking
  * belongs on the elastic IO pool, not the sized Default pool.
  */
 class StaticFileSystem(
@@ -55,19 +56,15 @@ class StaticFileSystem(
     override val phase = ExecutionPhase.BUSINESS_LOGIC
     override val filter = EntityFilter(with = setOf(StaticFileRequest::class))
 
-    override suspend fun execute(context: SystemContext) {
-        for (entity in context.entities) {
-            val fileRequest = context.world.get<StaticFileRequest>(entity) ?: continue
-            val httpRequest = context.world.get<HttpRequestComponent>(entity)
-            context.commands.attach(entity, serve(fileRequest.relativePath, httpRequest))
-        }
+    override suspend fun execute(context: SystemContext) = context.each<StaticFileRequest> { file ->
+        attach(serve(file.relativePath, get<HttpRequestComponent>()))
     }
 
     private suspend fun serve(relativePath: String, request: HttpRequestComponent?): Component {
         val resolved = root.resolve(relativePath).normalize()
         if (!resolved.startsWith(root)) return notFound(relativePath)
 
-        return withContext(Dispatchers.IO) { respond(resolved, relativePath, request) }
+        return blockingIo { respond(resolved, relativePath, request) }
     }
 
     private fun respond(resolved: Path, relativePath: String, request: HttpRequestComponent?): Component = try {
@@ -157,6 +154,6 @@ class StaticFileSystem(
             "pdf" to "application/pdf",
         )
 
-        private val logger = org.slf4j.LoggerFactory.getLogger(StaticFileSystem::class.java)
+        private val logger = LoggerFactory.getLogger(StaticFileSystem::class.java)
     }
 }

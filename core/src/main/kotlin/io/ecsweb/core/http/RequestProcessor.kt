@@ -4,11 +4,11 @@ import io.ecsweb.core.ecs.Entity
 import io.ecsweb.core.ecs.SystemPipeline
 import io.ecsweb.core.ecs.World
 import io.ecsweb.core.http.cors.CorsHeadersComponent
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Runs one request through the ECS: fresh [World], one request entity carrying
@@ -50,7 +50,10 @@ class RequestProcessor(
             // — and does — propagate (ADR 0023).
             logger.warn(
                 "Request exceeded {}: {} {} ({})",
-                requestTimeout, request.method, request.path, e.message,
+                requestTimeout,
+                request.method,
+                request.path,
+                e.message,
             )
             HttpResponseComponent(
                 status = HttpStatus.SERVICE_UNAVAILABLE,

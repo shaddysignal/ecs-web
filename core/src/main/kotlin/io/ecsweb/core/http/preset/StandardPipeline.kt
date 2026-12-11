@@ -3,16 +3,17 @@ package io.ecsweb.core.http.preset
 import io.ecsweb.core.ecs.EntityFilter
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.ecs.displayName
 import io.ecsweb.core.http.AccessLogSystem
 import io.ecsweb.core.http.ErrorComponent
 import io.ecsweb.core.http.ErrorRenderer
 import io.ecsweb.core.http.ErrorRenderers
 import io.ecsweb.core.http.ErrorRenderingSystem
+import io.ecsweb.core.http.auth.AuthGuardSystem
 import io.ecsweb.core.http.cors.CorsPolicy
 import io.ecsweb.core.http.cors.CorsSystem
 import io.ecsweb.core.http.metrics.MetricsRecordingSystem
 import io.ecsweb.core.http.metrics.MetricsRegistry
-import io.ecsweb.core.http.auth.AuthGuardSystem
 import io.ecsweb.core.http.render.FormatNegotiationSystem
 import io.ecsweb.core.http.render.HtmlRequested
 import io.ecsweb.core.http.routing.NotFoundSystem
@@ -21,6 +22,7 @@ import io.ecsweb.core.http.routing.RoutesBuilder
 import io.ecsweb.core.http.session.SessionStore
 import io.ecsweb.core.http.session.SessionSystem
 import org.slf4j.LoggerFactory
+import io.ecsweb.core.http.routing.routes as buildRoutes
 
 /** The named, individually-overridable pieces of a standard pipeline (ADR 0045). */
 enum class PipelineSlot {
@@ -147,9 +149,12 @@ class StandardPipelineBuilder internal constructor() {
         userSystems.forEach(pipeline::register)
 
         problems += validateHttpPipeline(pipeline).filterNot { problem ->
-            // A deliberate removal is a decision, not a mistake (ADR 0040's spirit).
-            (problem == NO_ERROR_RENDERER && PipelineSlot.ERROR_RENDERING in removed) ||
-                (problem == ROUTER_WITHOUT_NOT_FOUND && PipelineSlot.NOT_FOUND in removed)
+            // An overridden slot is the app's responsibility either way: a
+            // removal is a decision (ADR 0040's spirit), a replacement fills
+            // the slot with something validation can't recognise by class
+            // (ADR 0050) — neither is "missing".
+            (problem == NO_ERROR_RENDERER && PipelineSlot.ERROR_RENDERING in overrides) ||
+                (problem == ROUTER_WITHOUT_NOT_FOUND && PipelineSlot.NOT_FOUND in overrides)
         }
 
         val report = PipelineReport(replaced, removed, problems, image(pipeline, slotBySystem))
@@ -160,11 +165,9 @@ class StandardPipelineBuilder internal constructor() {
         val slots = LinkedHashMap<PipelineSlot, System?>()
         cors?.let { slots[PipelineSlot.CORS] = CorsSystem(it) }
         if (negotiation) slots[PipelineSlot.NEGOTIATION] = FormatNegotiationSystem()
-        routesConfigure?.let {
-            slots[PipelineSlot.ROUTER] = RouterSystem(io.ecsweb.core.http.routing.routes(it))
-        }
-        sessions?.let {
-            slots[PipelineSlot.SESSION] = SessionSystem(it)
+        routesConfigure?.let { slots[PipelineSlot.ROUTER] = RouterSystem(buildRoutes(it)) }
+        sessions?.let { store ->
+            slots[PipelineSlot.SESSION] = SessionSystem(store)
             slots[PipelineSlot.AUTH_GUARD] = AuthGuardSystem()
         }
         slots[PipelineSlot.ERROR_RENDERING] = ErrorRenderingSystem(renderer = errorRenderer)
@@ -184,8 +187,8 @@ class StandardPipelineBuilder internal constructor() {
     private fun image(pipeline: SystemPipeline, slotBySystem: Map<System, PipelineSlot>): String =
         buildString {
             for (system in pipeline.registered()) {
-                val slot = slotBySystem[system]?.let { " [slot: $it]" } ?: ""
-                appendLine("${system.phase} p=${system.priority} ${system::class.simpleName}$slot")
+                val slot = slotBySystem[system]?.let { " [slot: $it]" }.orEmpty()
+                appendLine("${system.phase} p=${system.priority} ${system.displayName}$slot")
             }
         }.trimEnd()
 

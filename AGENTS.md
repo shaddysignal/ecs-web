@@ -7,15 +7,19 @@ principles and the version plan live in `ROADMAP.md`.
 
 ## Done
 
-A change is done when `./gradlew build detekt` passes (the CI gate) and its
-decision trail below is written.
+A change is done when `./gradlew build detektMain detektTest` passes (the CI
+gate) and its decision trail below is written. Plain `detekt` is not the
+gate: it runs without type resolution and silently skips every rule that
+needs types (ADR 0051). Formatting findings are mechanical: fix them per
+task with `--auto-correct` (e.g. `./gradlew :core:detektMain --auto-correct`).
 
 ## Guardrails
 
 - Apps and `examples/` compile with zero `io.netty` imports; Netty types stop
   at the `io.ecsweb.core.http` adapter (ADR 0021).
 - `io.ecsweb.core.ecs` imports nothing from `io.ecsweb.core.http`; the
-  dependency arrow points http → ecs (ADR 0014).
+  dependency arrow points http → ecs (ADR 0014; detekt's `ForbiddenImport`
+  gates it).
 - Extract everything from a Netty message before `scope.launch`:
   `SimpleChannelInboundHandler` releases its pooled `ByteBuf` when
   `channelRead0` returns (ADR 0013).

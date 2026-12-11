@@ -1495,6 +1495,275 @@ the right failure mode for a wire-format extension, paying out two versions
 later.
 </details>
 
+## ADR 0049 — Function systems
+
+**Q145.** Before ADR 0049 every system named its component type twice. Where,
+and why did the second mention need a null check?
+
+<details><summary>Answer</summary>
+Once in the filter (<code>with = setOf(T::class)</code>) — a declaration to
+the scheduler — and once in the fetch
+(<code>world.get&lt;T&gt;(entity) ?: continue</code>).
+<code>World.get</code> returns a nullable because it cannot know a filter
+already guaranteed the component. <code>system&lt;A&gt;</code> derives both
+from one type parameter, so the guarantee and the fetch can't drift apart.
+</details>
+
+**Q146.** ADR 0010 already named this change in its "revisit when". What was
+the trigger, how long did it fire unnoticed, and what does that say about
+revisit clauses?
+
+<details><summary>Answer</summary>
+"Systems commonly need the components themselves — then a typed fetch API."
+It fired with the first HTTP system and in every one of about thirty after
+it, across thirty-eight ADRs. A revisit clause is only a trigger if someone
+re-reads it: sweeping old ADRs' triggers against the code is review work,
+not something that happens by itself.
+</details>
+
+**Q147.** Apps now write `system<A>(phase) { … }`, but `RouterSystem`,
+`NotFoundSystem` and the other framework systems stayed classes that call
+`context.each<A> { … }`. Give two reasons.
+
+<details><summary>Answer</summary>
+(1) They are public named types: apps register them by name, the pipeline
+image prints them, and <code>validateHttpPipeline</code> recognises them
+(<code>is NotFoundSystem</code>). (2) Several need private helpers or
+constructor-configured state, which a lambda passed to a builder can't
+reach as instance members. <code>each</code> gives them the same typed loop
+without giving up the class.
+</details>
+
+**Q148.** A function system's body is documented as running "once per
+matching entity", not "once per request". Today those are the same. Why
+does the wording matter?
+
+<details><summary>Answer</summary>
+World-per-request is the temporary solution; the design target is one
+shared world holding every in-flight request. A body written per entity —
+reading through the scope, writing only through the command buffer —
+survives that scheduler swap unchanged. One that assumed "the" entity
+would not.
+</details>
+
+**Q149.** Inside one function system: `attach(Greeting("hi"))`, then on the
+next line `get<Greeting>()`. What comes back, and which rule is this?
+
+<details><summary>Answer</summary>
+Null (or whatever was there before). <code>attach</code> records into the
+system's command buffer; buffers apply at the phase boundary (ADR 0011).
+The builder changes how a system is <em>written</em>, not when its writes
+become visible — the same buffer-visibility rule that put
+<code>NotFoundSystem</code> one phase before the renderers.
+</details>
+
+**Q150.** A lambda has no class name. How does the pipeline image name a
+function system, and what did the old code print for an anonymous
+`object : System`?
+
+<details><summary>Answer</summary>
+<code>System.displayName</code>: the class name for classes, the filter for
+function systems — <code>system&lt;GreetingResult +JsonRequested&gt;</code>.
+The old image interpolated <code>system::class.simpleName</code>, which is
+null for anonymous objects, so it printed the string "null" — exactly the
+<code>NullableToStringCall</code> finding.
+</details>
+
+## ADR 0050 — The abstraction review
+
+**Q151.** `TransportProvider` was a sealed interface with three objects; it
+became one class with three instances. What told you the hierarchy was
+really a table?
+
+<details><summary>Answer</summary>
+The subtypes differed only in <em>values</em> — which IO-handler factory,
+which channel class — never in behaviour: every member body had the same
+shape, and nothing anywhere did <code>when</code> over the subtype.
+Differences in data are rows; only differences in behaviour need types.
+</details>
+
+**Q152.** The review proposed deleting `replace()` because nothing called
+it. You kept it and asked for an example instead. What did writing the
+example find, and what is the general rule?
+
+<details><summary>Answer</summary>
+<code>replace(NOT_FOUND, custom)</code> refused to build: validation looked
+for the <code>NotFoundSystem</code> class and only excused <em>removed</em>
+slots, not replaced ones. An extension point with no caller is untested
+design. For a framework the test isn't "does anyone call it today" but
+"does a realistic example work" — so either delete it or exercise it; never
+leave it unproven.
+</details>
+
+**Q153.** For which preset slots does `replace()` give you something no
+other mechanism does, and why is it redundant for the rest?
+
+<details><summary>Answer</summary>
+The always-on ones, <code>NOT_FOUND</code> and
+<code>ERROR_RENDERING</code>: there is no switch to turn them off, so
+replace/remove is the only way to swap them — and the removal is what tells
+validation the gap is deliberate. For opt-in slots (CORS, router, sessions,
+metrics) a system's position comes from its own phase and priority, so "not
+enabling it and passing your own to <code>systems()</code>" is equivalent.
+</details>
+
+**Q154.** The first shared drain helper returned instantly and three tests
+failed:
+`fun CoroutineScope.awaitChildren(t) = runBlocking { withTimeoutOrNull(t) { coroutineContext.job.children.toList().joinAll() } != null }`.
+What is wrong?
+
+<details><summary>Answer</summary>
+Receiver shadowing. Inside <code>runBlocking { }</code> and
+<code>withTimeoutOrNull { }</code> the implicit receiver is <em>their</em>
+<code>CoroutineScope</code>, so the bare <code>coroutineContext</code>
+named the innermost coroutine — the waiter itself, which has no children —
+not the server's scope. Nothing to join, so it "drained" at once. Fix:
+take the scope as an explicit parameter and read its children before
+entering <code>runBlocking</code>.
+</details>
+
+**Q155.** Static files hung over TLS when `TlsConfig(http2 = false)`. What
+was the mechanism, and why had no test caught it?
+
+<details><summary>Answer</summary>
+Zero-copy was enabled on every path that didn't go through ALPN — including
+TLS without h2. <code>sendfile</code> moves bytes kernel-side from disk to
+socket, bypassing every handler; the TLS handler has to see the bytes to
+encrypt them, so the write failed and the client waited. Hidden because
+<code>http2</code> defaults to true and the only TLS file test used the
+default: an untested <em>configuration</em>, not an untested feature.
+</details>
+
+**Q156.** Generational ids, per-world salts and `isolated` systems have no
+production user under world-per-request. Why did the review leave them
+alone?
+
+<details><summary>Answer</summary>
+They are prerequisites of the design target — one shared, long-lived world,
+where entities are recycled between requests, stale handles are a real
+hazard and systems genuinely run concurrently. World-per-request is the
+temporary solution, and you don't optimise a temporary solution. An
+abstraction can be justified by today's callers <em>or</em> by the target
+design — but the review has to say which.
+</details>
+
+**Q157.** The target was a 2–4x reduction. `app` went 197 → 106 lines, a
+simple system ~13 → ~4, but `core` only 1,632 → 1,558. Why is that not the
+review failing?
+
+<details><summary>Answer</summary>
+Bloat is lines that <em>restate</em> something — ceremony, duplication —
+and that is where 2–4x was available. Core's largest candidate (the preset)
+was kept on purpose, the kernel is target-design work, and the rest is
+dense protocol logic where each line says something new; halving it would
+mean deleting features, which is a scope decision, not a cleanup.
+</details>
+
+**Q158.** The `ResponseFormat` enum was removed, yet a type called
+`ResponseFormat` still exists. What changed, and what was wrong with the
+enum?
+
+<details><summary>Answer</summary>
+It is now a one-level sealed interface over the marker components
+<code>JsonRequested</code>/<code>HtmlRequested</code> — the markers
+<em>are</em> the formats. The enum was a second representation of the same
+fact, with a <code>when</code> converting one into the other: two things
+that must be kept in step by hand.
+</details>
+
+## ADR 0051 — Quality gates II
+
+**Q159.** `./gradlew detekt` passed for forty-eight ADRs while five
+`InjectDispatcher` findings sat in main sources. How?
+
+<details><summary>Answer</summary>
+Plain <code>detekt</code> runs without type resolution, and a rule that
+needs types doesn't fail without them — it silently does nothing.
+<code>detektMain</code>/<code>detektTest</code> get the compile classpath,
+so those rules actually run. A rule that didn't run and a rule that passed
+look identical in a green build.
+</details>
+
+**Q160.** ADR 0016 chose detekt over ktlint because it "wraps formatting
+rules". What was missing for that to be true?
+
+<details><summary>Answer</summary>
+The <code>detekt-formatting</code> artifact — ktlint's rules packaged as a
+detekt rule set — added through <code>detektPlugins(...)</code>. It is a
+separate dependency; without it not one formatting rule ran.
+</details>
+
+**Q161.** `InjectDispatcher` had 5 findings in main and 6 in tests, and
+fixing it produced a `LongParameterList` finding. Name the response to each
+and the reason.
+
+<details><summary>Answer</summary>
+Main → <em>fix</em>: the dispatcher became a defaulted parameter
+(<code>HttpServer</code>, <code>BackgroundWorkers</code>,
+<code>blockingIo</code>), and inlined
+<code>withContext(Dispatchers.IO)</code> became <code>blockingIo</code>.
+Tests → <em>config</em> exclusion: tests are where a dispatcher gets
+chosen. <code>LongParameterList</code> → <em>config</em>
+(<code>ignoreDefaultParameters</code>): defaulted parameters are named
+options, a project-wide stance. No suppression anywhere.
+</details>
+
+**Q162.** What does a hard-coded `Dispatchers.Default` inside a class cost
+you, concretely?
+
+<details><summary>Answer</summary>
+A test can't substitute it: no running inline on
+<code>Dispatchers.Unconfined</code>, no test dispatcher with controlled
+time, so tests of that class are forced onto real threads and real timing.
+It is a hidden global dependency; a defaulted parameter keeps production
+identical and makes it replaceable.
+</details>
+
+**Q163.** `ForbiddenImport` is a style rule. What is it doing as an
+architecture gate here, and how do you know the gate works?
+
+<details><summary>Answer</summary>
+It forbids <code>io.ecsweb.core.http.*</code> inside the
+<code>core/ecs</code> path — ADR 0014's dependency arrow, enforced instead
+of remembered. It was verified by planting a forbidden import and watching
+the build fail: a gate you have never seen red is an assumption. (The
+no-Netty rule for apps needs no lint — Gradle's
+<code>implementation</code> scope already keeps Netty off their classpath.)
+</details>
+
+**Q164.** 94 detekt rules are off by default; about a dozen were turned on.
+What was the test for leaving one off — give two examples.
+
+<details><summary>Answer</summary>
+Would we fix what it finds? If every finding would be suppressed, the rule
+is noise. <code>BooleanPropertyNaming</code> rejects <code>secure</code>,
+<code>httpOnly</code>, <code>isolated</code> — protocol and ECS vocabulary.
+<code>UseDataClass</code> wants data classes around <code>ByteArray</code>,
+where structural equality is wrong. <code>Undocumented*</code> had 247
+hits in a codebase already documented where it matters.
+</details>
+
+**Q165.** `SuspendFunSwallowedCancellation` has zero findings. Why turn it
+on, and what bug does it guard against?
+
+<details><summary>Answer</summary>
+<code>runCatching { suspendCall() }</code> catches
+<code>CancellationException</code> along with everything else, so a
+cancelled coroutine keeps running — which would defeat the request deadline
+and the shutdown drain (ADR 0023). A guard with no findings costs nothing
+today and catches the mistake the day someone makes it.
+</details>
+
+**Q166.** `NullableToStringCall` flagged `"No todo $id"` in the todo
+example. What would a client have received, and for which request?
+
+<details><summary>Answer</summary>
+<code>GET /todos/abc</code>: the id parses to null, and the template prints
+the word — "No todo null". Kotlin's string templates call
+<code>toString()</code> on null without complaint; the rule is the only
+thing that notices.
+</details>
+
 ---
 
 ## Quiz history

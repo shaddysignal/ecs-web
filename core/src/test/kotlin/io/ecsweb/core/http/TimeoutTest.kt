@@ -4,17 +4,16 @@ import io.ecsweb.core.ecs.ExecutionPhase
 import io.ecsweb.core.ecs.System
 import io.ecsweb.core.ecs.SystemContext
 import io.ecsweb.core.ecs.SystemPipeline
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 
 internal class TimeoutTest {
 
     private fun slowSystem(delayMillis: Long) = object : System {
         override val phase = ExecutionPhase.BUSINESS_LOGIC
-        override val priority = 0
         override suspend fun execute(context: SystemContext) = delay(delayMillis)
     }
 

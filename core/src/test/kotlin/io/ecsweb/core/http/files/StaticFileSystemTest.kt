@@ -10,11 +10,11 @@ import io.ecsweb.core.http.routing.NotFoundSystem
 import io.ecsweb.core.http.routing.RouterSystem
 import io.ecsweb.core.http.routing.routes
 import io.ecsweb.core.http.testRequest
+import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
-import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

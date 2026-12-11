@@ -1,8 +1,11 @@
 package io.ecsweb.core.http
 
 import io.ecsweb.core.ecs.SystemPipeline
+import io.ecsweb.core.http.files.StaticFileRequest
+import io.ecsweb.core.http.files.StaticFileSystem
+import io.ecsweb.core.http.routing.RouterSystem
+import io.ecsweb.core.http.routing.routes
 import io.netty.handler.ssl.util.SelfSignedCertificate
-import java.net.HttpURLConnection
 import java.net.URI
 import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
@@ -11,12 +14,18 @@ import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 
 internal class HttpsServerE2ETest {
 
     @Test
-    fun `streams a static file over tls (chunked path)`() {
+    fun `streams a static file over tls (chunked path)`() = streamsStaticFileOverTls(http2 = true)
+
+    // Regression: with ALPN off the handler stack is installed directly, and
+    // must still take the chunked path — SslHandler cannot encrypt a FileRegion.
+    @Test
+    fun `streams a static file over tls with http2 disabled`() = streamsStaticFileOverTls(http2 = false)
+
+    private fun streamsStaticFileOverTls(http2: Boolean) {
         @Suppress("DEPRECATION")
         val cert = SelfSignedCertificate()
         val root = java.nio.file.Files.createTempDirectory("tls-static")
@@ -25,29 +34,23 @@ internal class HttpsServerE2ETest {
 
         val pipeline = SystemPipeline().apply {
             register(
-                io.ecsweb.core.http.routing.RouterSystem(
-                    io.ecsweb.core.http.routing.routes {
-                        get("/static/*") { io.ecsweb.core.http.files.StaticFileRequest(it.remainingPath) }
+                RouterSystem(
+                    routes {
+                        get("/static/*") { StaticFileRequest(it.remainingPath) }
                     },
                 ),
             )
-            register(io.ecsweb.core.http.files.StaticFileSystem(root))
-            register(io.ecsweb.core.http.ErrorRenderingSystem())
+            register(StaticFileSystem(root))
+            register(ErrorRenderingSystem())
         }
         val server = HttpServer(
             pipeline,
-            tls = TlsConfig(cert.certificate().toPath(), cert.privateKey().toPath()),
+            tls = TlsConfig(cert.certificate().toPath(), cert.privateKey().toPath(), http2 = http2),
         )
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
         try {
-            var port: Int? = null
-            repeat(100) {
-                port = server.port
-                if (port != null) return@repeat
-                Thread.sleep(50)
-            }
-            assertNotNull(port)
+            val port = server.awaitPort()
 
             val connection = URI("https://127.0.0.1:$port/static/big.txt").toURL()
                 .openConnection() as HttpsURLConnection
@@ -79,13 +82,7 @@ internal class HttpsServerE2ETest {
         val serverThread = thread(isDaemon = true) { server.start(0) }
 
         try {
-            var port: Int? = null
-            repeat(100) {
-                port = server.port
-                if (port != null) return@repeat
-                Thread.sleep(50)
-            }
-            assertNotNull(port, "server did not bind within 5s")
+            val port = server.awaitPort()
 
             val connection = URI("https://127.0.0.1:$port/greet?name=tls").toURL()
                 .openConnection() as HttpsURLConnection

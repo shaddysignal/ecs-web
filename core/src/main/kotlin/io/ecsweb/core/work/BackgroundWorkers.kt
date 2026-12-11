@@ -1,19 +1,17 @@
 package io.ecsweb.core.work
 
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
+import io.ecsweb.core.utils.awaitChildren
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Work that outlives the request (ADR 0046, audit P2): a bounded queue fed
@@ -36,9 +34,10 @@ class BackgroundWorkers(
     parallelism: Int = DEFAULT_PARALLELISM,
     queueCapacity: Int = DEFAULT_QUEUE_CAPACITY,
     private val drainTimeout: Duration = DEFAULT_DRAIN_TIMEOUT,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AutoCloseable {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val queue = Channel<suspend () -> Unit>(queueCapacity)
 
     init {
@@ -58,13 +57,7 @@ class BackgroundWorkers(
 
     override fun close() {
         queue.close() // stop intake; buffered jobs still get consumed
-        val drained = runBlocking {
-            withTimeoutOrNull(drainTimeout) {
-                scope.coroutineContext.job.children.toList().joinAll()
-                true
-            }
-        } ?: false
-        if (!drained) {
+        if (!awaitChildren(scope, drainTimeout)) {
             logger.warn("Background drain exceeded {}; cancelling remaining work", drainTimeout)
         }
         scope.cancel()

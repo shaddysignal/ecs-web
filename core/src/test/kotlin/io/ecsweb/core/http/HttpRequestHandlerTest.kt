@@ -13,10 +13,10 @@ import io.netty.handler.codec.http.HttpMethod
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
-import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.slf4j.MDC
+import java.nio.charset.StandardCharsets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -60,7 +60,6 @@ internal class HttpRequestHandlerTest {
     fun `pipeline failure is mapped to a 500 and the connection survives`() {
         val channel = channelWith(object : System {
             override val phase = ExecutionPhase.BUSINESS_LOGIC
-            override val priority = 0
             override suspend fun execute(context: SystemContext) = error("boom")
         })
 
@@ -119,7 +118,6 @@ internal class HttpRequestHandlerTest {
         var mdcSeen: String? = null
         val witness = object : System {
             override val phase = ExecutionPhase.BUSINESS_LOGIC
-            override val priority = 0
             override suspend fun execute(context: SystemContext) {
                 mdcSeen = MDC.get(HttpRequestHandler.MDC_REQUEST_ID_KEY)
             }
@@ -136,23 +134,14 @@ internal class HttpRequestHandlerTest {
 
     @Test
     fun `component response headers reach the wire, framework headers win`() {
-        val respond = object : System {
-            override val phase = ExecutionPhase.RESPONSE
-            override val priority = 0
-            override suspend fun execute(context: SystemContext) {
-                context.entities.forEach {
-                    context.commands.attach(
-                        it,
-                        HttpResponseComponent(
-                            contentType = "text/plain",
-                            headers = io.ecsweb.core.http.HttpHeaders.of(
-                                "Cache-Control" to "no-store",
-                                "Content-Type" to "evil/override", // must lose to the contentType field
-                            ),
-                        ),
-                    )
-                }
-            }
+        val respond = respondWith {
+            HttpResponseComponent(
+                contentType = "text/plain",
+                headers = HttpHeaders.of(
+                    "Cache-Control" to "no-store",
+                    "Content-Type" to "evil/override", // must lose to the contentType field
+                ),
+            )
         }
         val channel = channelWith(respond)
 
@@ -168,17 +157,8 @@ internal class HttpRequestHandlerTest {
     @Test
     fun `a binary body reaches the wire byte-for-byte`() {
         val payload = byteArrayOf(0, 1, 2, -1, 127, -128)
-        val respond = object : System {
-            override val phase = ExecutionPhase.RESPONSE
-            override val priority = 0
-            override suspend fun execute(context: SystemContext) {
-                context.entities.forEach {
-                    context.commands.attach(
-                        it,
-                        HttpResponseComponent(contentType = "application/octet-stream", body = payload),
-                    )
-                }
-            }
+        val respond = respondWith {
+            HttpResponseComponent(contentType = "application/octet-stream", body = payload)
         }
         val channel = channelWith(respond)
 
@@ -197,20 +177,11 @@ internal class HttpRequestHandlerTest {
     fun `a file body goes out as headers, FileRegion, and last-content when zero-copy`() {
         val file = java.nio.file.Files.createTempFile("handler-file", ".txt")
         java.nio.file.Files.writeString(file, "stream me")
-        val respond = object : System {
-            override val phase = ExecutionPhase.RESPONSE
-            override val priority = 0
-            override suspend fun execute(context: SystemContext) {
-                context.entities.forEach {
-                    context.commands.attach(
-                        it,
-                        HttpResponseComponent(
-                            contentType = "text/plain",
-                            body = ResponseBody.FileBody(file, java.nio.file.Files.size(file)),
-                        ),
-                    )
-                }
-            }
+        val respond = respondWith {
+            HttpResponseComponent(
+                contentType = "text/plain",
+                body = ResponseBody.FileBody(file, java.nio.file.Files.size(file)),
+            )
         }
         val pipeline = SystemPipeline().apply { register(respond) }
         val channel = EmbeddedChannel(
@@ -239,10 +210,9 @@ internal class HttpRequestHandlerTest {
         var seen: Map<String, String>? = null
         val witness = object : System {
             override val phase = ExecutionPhase.BUSINESS_LOGIC
-            override val priority = 0
             override suspend fun execute(context: SystemContext) {
                 seen = context.entities.singleOrNull()
-                    ?.let { context.world.get<io.ecsweb.core.http.HttpRequestComponent>(it)?.cookies }
+                    ?.let { context.world.get<HttpRequestComponent>(it)?.cookies }
             }
         }
         val channel = channelWith(witness, EchoSystem())
@@ -257,22 +227,13 @@ internal class HttpRequestHandlerTest {
 
     @Test
     fun `a chunks body streams as chunked frames ending with last-content`() {
-        val respond = object : System {
-            override val phase = ExecutionPhase.RESPONSE
-            override val priority = 0
-            override suspend fun execute(context: SystemContext) {
-                context.entities.forEach {
-                    context.commands.attach(
-                        it,
-                        HttpResponseComponent(
-                            contentType = "text/event-stream",
-                            body = ResponseBody.Chunks(
-                                kotlinx.coroutines.flow.flowOf("one".toByteArray(), "two".toByteArray()),
-                            ),
-                        ),
-                    )
-                }
-            }
+        val respond = respondWith {
+            HttpResponseComponent(
+                contentType = "text/event-stream",
+                body = ResponseBody.Chunks(
+                    kotlinx.coroutines.flow.flowOf("one".toByteArray(), "two".toByteArray()),
+                ),
+            )
         }
         val channel = channelWith(respond)
 
